@@ -83,6 +83,13 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
     }
   }
 
+  // Regra do Furo Rodobens:
+  // Quando o furo NÃO é diluído, ele é exigido na contemplação (lance ou sorteio).
+  // Se o lance ofertado for menor que o furo, o pagamento mínimo na contemplação é o furo.
+  if (!input.diluirFuro && parcelasFuro > 0 && lanceTotalReais < furoReais) {
+    lanceTotalReais = furoReais;
+  }
+
   const percEmbutido = Math.min((lanceEmbutido || 0) / 100, 0.30);
   const lanceEmbutidoReais = Math.min(credito * percEmbutido, lanceTotalReais);
   const recursosPropriosReais = Math.max(lanceTotalReais - lanceEmbutidoReais, 0);
@@ -93,6 +100,11 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
   const seguroMensalGrupo = baseSeguroGrupo * (seguro / 100);
   const parcelaBaseGrupo = (credito / prazoMaxGrupo) + ((credito * (taxaAdm / 100)) / prazoMaxGrupo) + ((credito * (fundoReserva / 100)) / prazoMaxGrupo) + seguroMensalGrupo;
   const percentualLance = (lanceTotalReais / (prazoMaxGrupo * parcelaBaseGrupo)) * 100;
+
+  // Excesso do lance disponível para amortização (após pagar o furo, se não diluído)
+  const excessoParaAmortizacao = input.diluirFuro
+    ? lanceTotalReais
+    : Math.max(lanceTotalReais - furoReais, 0);
 
   // 4. Saldo Devedor Inicial Nominal
   let saldoDevedorInicial = (FC_plano + TA_plano_linear + FR_plano_linear + SE_plano_linear) * prazo;
@@ -163,12 +175,12 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
   let lanceParaPrazo = 0;
 
   if (abatimento === 'prazo') {
-    lanceParaPrazo = lanceTotalReais;
+    lanceParaPrazo = excessoParaAmortizacao;
   } else if (abatimento === 'misto') {
-    lanceParaParcela = lanceTotalReais * 0.5;
-    lanceParaPrazo = lanceTotalReais * 0.5;
+    lanceParaParcela = excessoParaAmortizacao * 0.5;
+    lanceParaPrazo = excessoParaAmortizacao * 0.5;
   } else {
-    lanceParaParcela = lanceTotalReais;
+    lanceParaParcela = excessoParaAmortizacao;
   }
 
   // Eliminar parcelas do fim (a partir de prazoAVencer descendo) no caso de redução de prazo
