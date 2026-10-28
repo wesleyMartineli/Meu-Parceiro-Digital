@@ -22,57 +22,53 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
 
   const prazoMaxGrupo = input.prazoMaxGrupo || prazo;
 
+  const parcelasFuro = input.parcelasFuro || 0;
+  const isDegrau = modalidade === 'degrau' || modalidade === 'degrau_70' || modalidade === 'degrau_50';
+  const meioPrazo = Math.ceil(prazo / 2);
+
   // 1. Calcular Parcela Base Linear para Referência
   const FC_plano = credito / prazo;
   const TA_plano_linear = (credito * (taxaAdm / 100)) / prazo;
+  const TA_dobrada = isDegrau ? (credito * (taxaAdm / 100)) / meioPrazo : TA_plano_linear;
   const FR_plano_linear = (credito * (fundoReserva / 100)) / prazo;
   const baseSeguro = credito + (credito * (taxaAdm / 100)) + (credito * (fundoReserva / 100));
   const SE_plano_linear = baseSeguro * (seguro / 100);
 
-  let TA_plano_inicial = TA_plano_linear;
-  let prazoDiluicao = prazo - efetivoMesContemplacao;
+  // 2. Furo da Rodobens:
+  // O furo fica SEMPRE alocado nas últimas parcelas do plano (no final do grupo).
+  // No Degrau, as últimas parcelas estão na Fase 2 onde a Taxa de Administração é 0 (zero)!
+  // No Linear, a parcela de furo tem a proporção linear padrão.
+  const parcelaFuroUnitária = isDegrau
+    ? (FC_plano + FR_plano_linear + SE_plano_linear)
+    : (FC_plano + TA_plano_linear + FR_plano_linear + SE_plano_linear);
+  const furoReais = parcelasFuro * parcelaFuroUnitária;
 
-  if (modalidade === 'degrau' || modalidade === 'degrau_70' || modalidade === 'degrau_50') {
-    const meioPrazo = Math.ceil(prazo / 2);
-    TA_plano_inicial = (credito * (taxaAdm / 100)) / meioPrazo;
-    prazoDiluicao = Math.ceil(prazo / 2) - efetivoMesContemplacao;
-  }
+  // Prazo a vencer da cota (descontando as parcelas que já estão alocadas ao furo no fim)
+  const prazoAVencer = Math.max(prazo - parcelasFuro, 1);
 
-  const parcelaInicialRef = FC_plano + TA_plano_inicial + FR_plano_linear + SE_plano_linear;
+  // Se diluir o furo, ele é incorporado às parcelas a vencer da cota
+  const adicionalFuroDiluido = (input.diluirFuro && furoReais > 0) ? (furoReais / prazoAVencer) : 0;
 
-  const parcelasFuro = input.parcelasFuro || 0;
-  const furoReais = parcelasFuro * parcelaInicialRef;
-  const adicionalFuroDiluido = (input.diluirFuro && furoReais > 0) ? (furoReais / prazo) : 0;
-
-  // 2. Calcular Lance Total
-  // A parcela base do grupo continua existindo para fins de referência (ex: fundo reserva, conversões visuais)
-  const baseSeguroGrupo = credito + (credito * (taxaAdm / 100)) + (credito * (fundoReserva / 100));
-  const seguroMensalGrupo = baseSeguroGrupo * (seguro / 100);
-  const parcelaBaseGrupo = (credito / prazoMaxGrupo) + ((credito * (taxaAdm / 100)) / prazoMaxGrupo) + ((credito * (fundoReserva / 100)) / prazoMaxGrupo) + seguroMensalGrupo;
-
-  // O Lance Total na Rodobens é ofertado em cima da Parcela Cheia (Integral 100%) da Cota.
-  // Quando há diluição do furo nas parcelas a vencer, a parcela base do lance incorpora o valor do furo diluído.
+  // Parcelas de referência para cálculo do Lance
+  const parcelaFinalDegrau = FC_plano + FR_plano_linear + SE_plano_linear + adicionalFuroDiluido;
+  const parcelaInicialDegrau = FC_plano + TA_dobrada + FR_plano_linear + SE_plano_linear + adicionalFuroDiluido;
   const parcelaCheiaCota = FC_plano + TA_plano_linear + FR_plano_linear + SE_plano_linear + adicionalFuroDiluido;
 
+  // 3. Calcular Lance Total
+  // Na Rodobens, o lance abate as parcelas de trás para frente.
+  // No Degrau, as primeiras parcelas do lance são as parcelas do fim (SEM Taxa Adm).
+  // Se o lance superar a metade do prazo, as parcelas excedentes entram com Taxa Adm.
   let lanceTotalReais = 0;
   if (modalidade === 'pontual') {
-    lanceTotalReais = 0; // Pontual não possui lance, a aquisição é feita puramente pelo adiantamento
+    lanceTotalReais = 0; // Pontual não possui lance, aquisição via adiantamento
   } else if (tipoLance === 'valor') {
     lanceTotalReais = (recursosProprios || 0) + (credito * ((lanceEmbutido || 0) / 100));
   } else if (tipoLance === '%') {
     lanceTotalReais = credito * (((recursosProprios || 0) + (lanceEmbutido || 0)) / 100);
   } else if (tipoLance === 'parcelas' || !tipoLance) {
-    // A quantidade de parcelas informada pelo usuário já é a quantidade no prazo da cota.
-    // Portanto, o lance total é simplesmente a quantidade × parcela da cota (já com furo diluído se aplicável).
     const qParcelasCota = quantidadeParcelasLance || 0;
     
-    if (modalidade === 'degrau' || modalidade === 'degrau_70' || modalidade === 'degrau_50') {
-      const meioPrazo = Math.ceil(prazo / 2);
-      const TA_dobrada = (credito * (taxaAdm / 100)) / meioPrazo;
-      
-      const parcelaInicialDegrau = FC_plano + TA_dobrada + FR_plano_linear + SE_plano_linear + adicionalFuroDiluido;
-      const parcelaFinalDegrau = FC_plano + FR_plano_linear + SE_plano_linear + adicionalFuroDiluido;
-
+    if (isDegrau) {
       if (qParcelasCota > meioPrazo) {
         lanceTotalReais = (parcelaFinalDegrau * meioPrazo) + (parcelaInicialDegrau * (qParcelasCota - meioPrazo));
       } else {
@@ -87,27 +83,16 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
     }
   }
 
-  // Regra solicitada: O valor do lance deve cobrir o furo quando não diluído. 
-  // Se o lance ofertado for menor que o furo, o cliente paga de lance a quantidade dos furos.
-  if (!input.diluirFuro && lanceTotalReais < furoReais) {
-    lanceTotalReais = furoReais;
-  }
-
   const percEmbutido = Math.min((lanceEmbutido || 0) / 100, 0.30);
   const lanceEmbutidoReais = Math.min(credito * percEmbutido, lanceTotalReais);
   const recursosPropriosReais = Math.max(lanceTotalReais - lanceEmbutidoReais, 0);
 
   const creditoLiquido = credito - lanceEmbutidoReais;
-  const percentualLance = (lanceTotalReais / (prazoMaxGrupo * parcelaBaseGrupo)) * 100;
 
-  // A grande regra do Furo da Rodobens:
-  // Se não for diluído, o lance o abate primeiro.
-  
-  // Quantas parcelas o lance consegue abater do furo (limitado ao próprio furo)
-  const parcelasReduzidasPeloLance = input.diluirFuro ? 0 : Math.min(lanceTotalReais / parcelaInicialRef, parcelasFuro);
-  
-  const deficitFuro = 0; // Déficit deixa de existir pois o lance agora sempre cobre o furo no mínimo
-  const excessoLance = input.diluirFuro ? lanceTotalReais : Math.max(lanceTotalReais - furoReais, 0);
+  const baseSeguroGrupo = credito + (credito * (taxaAdm / 100)) + (credito * (fundoReserva / 100));
+  const seguroMensalGrupo = baseSeguroGrupo * (seguro / 100);
+  const parcelaBaseGrupo = (credito / prazoMaxGrupo) + ((credito * (taxaAdm / 100)) / prazoMaxGrupo) + ((credito * (fundoReserva / 100)) / prazoMaxGrupo) + seguroMensalGrupo;
+  const percentualLance = (lanceTotalReais / (prazoMaxGrupo * parcelaBaseGrupo)) * 100;
 
   // 4. Saldo Devedor Inicial Nominal
   let saldoDevedorInicial = (FC_plano + TA_plano_linear + FR_plano_linear + SE_plano_linear) * prazo;
@@ -121,10 +106,6 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
   const parcelaBaseLinear = FC_plano + TA_plano_linear + FR_plano_linear + SE_plano_linear;
   const valorAdiantamentoPontual = parcelasPontualAntecipar * parcelaBaseLinear;
 
-  const isDegrau = modalidade === 'degrau' || modalidade === 'degrau_70' || modalidade === 'degrau_50';
-  const meioPrazo = Math.ceil(prazo / 2);
-  const TA_dobrada = (credito * (taxaAdm / 100)) / meioPrazo;
-
   let fatorModalidade = 1.0;
   if (modalidade === 'linear_70' || modalidade === 'degrau_70') {
     fatorModalidade = 0.70;
@@ -134,92 +115,12 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
     fatorModalidade = (input.percentualReducao || 70) / 100;
   }
 
-  // Rastrear diferenças acumuladas no período com benefício de parcela reduzida (até contemplação ou meio prazo)
   const mesFimReducao = Math.min(efetivoMesContemplacao, meioPrazo);
-  let diferencaAcumuladaFC = 0;
-  let diferencaAcumuladaTA = 0;
-
-  for (let mes = 1; mes <= mesFimReducao; mes++) {
-    const FC_cheio = FC_plano;
-    const TA_cheio = isDegrau ? TA_dobrada : TA_plano_linear;
-
-    const FC_pago = FC_cheio * fatorModalidade;
-    const TA_pago = TA_cheio * fatorModalidade;
-
-    diferencaAcumuladaFC += (FC_cheio - FC_pago);
-    diferencaAcumuladaTA += (TA_cheio - TA_pago);
-  }
-
-  // Meses restantes a partir da contemplação para diluir a diferença acumulada e pagar parcela cheia
-  const mesesRestantes = Math.max(prazo - efetivoMesContemplacao, 0);
-  const recupFC = mesesRestantes > 0 ? (diferencaAcumuladaFC / mesesRestantes) : 0;
-  const recupTA = mesesRestantes > 0 ? (diferencaAcumuladaTA / mesesRestantes) : 0;
-
-  interface MonthObligation {
-    mes: number;
-    FC: number;
-    TA: number;
-    FR: number;
-    SE: number;
-    total: number;
-  }
-
-  const futureMonths: MonthObligation[] = [];
-  for (let mes = efetivoMesContemplacao + 1; mes <= prazo; mes++) {
-    const FC = FC_plano + recupFC + adicionalFuroDiluido;
-    const TA_base = isDegrau ? (mes <= meioPrazo ? TA_dobrada : 0) : TA_plano_linear;
-    const TA = TA_base + recupTA;
-    const FR = FR_plano_linear;
-    const SE = SE_plano_linear;
-    const total = FC + TA + FR + SE;
-    futureMonths.push({ mes, FC, TA, FR, SE, total });
-  }
-
-  // Divisão do lance para prazo vs parcela
-  let lanceParaParcela = 0;
-  let lanceParaPrazo = 0;
-
-  if (abatimento === 'prazo') {
-    lanceParaPrazo = excessoLance;
-  } else if (abatimento === 'misto') {
-    lanceParaParcela = excessoLance * 0.5;
-    lanceParaPrazo = excessoLance * 0.5;
-  } else {
-    lanceParaParcela = excessoLance;
-  }
-
-  // Eliminar parcelas do fim no caso de redução de prazo
-  let mesesQuitadosPorPrazo = 0;
-  let sobraLancePrazo = lanceParaPrazo;
-
-  if (lanceParaPrazo > 0 && futureMonths.length > 0) {
-    for (let i = futureMonths.length - 1; i >= 0; i--) {
-      const valorMes = futureMonths[i].total;
-      if (sobraLancePrazo >= valorMes - 0.01) {
-        sobraLancePrazo -= valorMes;
-        mesesQuitadosPorPrazo++;
-      } else {
-        break;
-      }
-    }
-    // Sobras de centavos/parcela incompleta amortizam as parcelas ativas
-    if (sobraLancePrazo > 0) {
-      lanceParaParcela += sobraLancePrazo;
-    }
-  }
-
-  const activeFutureCount = futureMonths.length - mesesQuitadosPorPrazo;
-  const activeFutureMonths = futureMonths.slice(0, activeFutureCount);
-  const totalAtivoSemLance = activeFutureMonths.reduce((acc, m) => acc + m.total, 0);
-
-  // Proporção de abatimento nas parcelas restantes
-  const fatorReducao = totalAtivoSemLance > 0 ? Math.min(lanceParaParcela / totalAtivoSemLance, 1) : 0;
-  const fatorMultiplicador = 1 - fatorReducao;
 
   const cronograma: CronogramaParcela[] = [];
   let saldoDevedor = saldoDevedorInicial;
 
-  // 1. Meses até a contemplação
+  // 5. Meses até a contemplação
   for (let mes = 1; mes <= efetivoMesContemplacao; mes++) {
     const dentroDoBeneficioReduzido = mes <= mesFimReducao;
     const fatorMes = dentroDoBeneficioReduzido ? fatorModalidade : 1.0;
@@ -236,9 +137,7 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
     }
 
     const totalParcela = FC_efetiva + TA_efetiva + FR_efetiva + SE_efetiva;
-    const lancePagoNesseMes = (mes === efetivoMesContemplacao)
-      ? (input.diluirFuro ? lanceTotalReais : Math.max(lanceTotalReais, furoReais))
-      : 0;
+    const lancePagoNesseMes = (mes === efetivoMesContemplacao) ? lanceTotalReais : 0;
 
     saldoDevedor = Math.max(saldoDevedor - (totalParcela + lancePagoNesseMes + adiantamento), 0);
 
@@ -256,50 +155,156 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
     });
   }
 
-  // 2. Meses pós-contemplação ativos (proporcionalmente amortizados)
-  for (let i = 0; i < activeFutureMonths.length; i++) {
-    const fm = activeFutureMonths[i];
-    const isLastActive = (i === activeFutureMonths.length - 1);
+  // 6. Meses Restantes a Vencer da Cota (antes do furo ao fim)
+  const mesesRestantesAVencer = Math.max(prazoAVencer - efetivoMesContemplacao, 0);
 
-    let FC_efetiva = fm.FC * fatorMultiplicador;
-    let TA_efetiva = fm.TA * fatorMultiplicador;
-    let FR_efetiva = fm.FR * fatorMultiplicador;
-    let SE_efetiva = fm.SE * fatorMultiplicador;
-    let totalParcela = FC_efetiva + TA_efetiva + FR_efetiva + SE_efetiva;
+  // 7. Divisão do Lance para Prazo vs Parcela
+  let lanceParaParcela = 0;
+  let lanceParaPrazo = 0;
 
-    if (fatorMultiplicador <= 0.0001) {
-      FC_efetiva = 0;
-      TA_efetiva = 0;
-      FR_efetiva = 0;
-      SE_efetiva = 0;
-      totalParcela = 0;
-      saldoDevedor = 0;
-    } else {
-      saldoDevedor = Math.max(saldoDevedor - totalParcela, 0);
-      // Ajuste de precisão centesimal no último mês ativo
-      if (isLastActive && saldoDevedor < 2.00) {
-        totalParcela += saldoDevedor;
-        FC_efetiva += saldoDevedor;
-        saldoDevedor = 0;
+  if (abatimento === 'prazo') {
+    lanceParaPrazo = lanceTotalReais;
+  } else if (abatimento === 'misto') {
+    lanceParaParcela = lanceTotalReais * 0.5;
+    lanceParaPrazo = lanceTotalReais * 0.5;
+  } else {
+    lanceParaParcela = lanceTotalReais;
+  }
+
+  // Eliminar parcelas do fim (a partir de prazoAVencer descendo) no caso de redução de prazo
+  let mesesQuitadosPorPrazo = 0;
+  let sobraLancePrazo = lanceParaPrazo;
+
+  if (lanceParaPrazo > 0 && mesesRestantesAVencer > 0) {
+    for (let mes = prazoAVencer; mes > efetivoMesContemplacao; mes--) {
+      const isFase1 = isDegrau ? (mes <= meioPrazo) : true;
+      const TA_m = isDegrau ? (isFase1 ? TA_dobrada : 0) : TA_plano_linear;
+      const valorMes = FC_plano + TA_m + FR_plano_linear + SE_plano_linear + adicionalFuroDiluido;
+
+      if (sobraLancePrazo >= valorMes - 0.01) {
+        sobraLancePrazo -= valorMes;
+        mesesQuitadosPorPrazo++;
+      } else {
+        break;
       }
     }
+    // Sobras de centavos/parcela incompleta amortizam as parcelas ativas
+    if (sobraLancePrazo > 0) {
+      lanceParaParcela += sobraLancePrazo;
+    }
+  }
 
+  const activeFutureCount = Math.max(mesesRestantesAVencer - mesesQuitadosPorPrazo, 0);
+  const ultimoMesAtivo = efetivoMesContemplacao + activeFutureCount;
+
+  // 8. Meses pós-contemplação ativos
+  if (activeFutureCount > 0) {
+    if (isDegrau) {
+      // Regra Oficial Rodobens Degrau:
+      // A Taxa de Administração dos primeiros 50% do prazo permanece fixa nos meses de Fase 1 restantes.
+      // O lance amortiza exclusivamente o Fundo Comum!
+      const mesesFase1Ativos = Math.max(Math.min(meioPrazo, ultimoMesAtivo) - efetivoMesContemplacao, 0);
+      const TA_restanteAtiva = mesesFase1Ativos * TA_dobrada;
+      const FR_restanteAtiva = activeFutureCount * FR_plano_linear;
+      const SE_restanteAtiva = activeFutureCount * SE_plano_linear;
+
+      let saldoFCRestante = 0;
+      if (abatimento === 'prazo') {
+        // Se amortizou prazo, as parcelas ativas mantêm o valor contratual de FC
+        saldoFCRestante = activeFutureCount * (FC_plano + adicionalFuroDiluido);
+        if (sobraLancePrazo > 0) {
+          saldoFCRestante = Math.max(saldoFCRestante - sobraLancePrazo, 0);
+        }
+      } else {
+        // Abatimento em parcelas (ou misto): amortiza no Fundo Comum
+        saldoFCRestante = Math.max(saldoDevedor - TA_restanteAtiva - FR_restanteAtiva - SE_restanteAtiva, 0);
+      }
+
+      const novaAmortizacaoFC = activeFutureCount > 0 ? (saldoFCRestante / activeFutureCount) : 0;
+
+      for (let mes = efetivoMesContemplacao + 1; mes <= ultimoMesAtivo; mes++) {
+        const isFase1 = mes <= meioPrazo;
+        const TA_efetiva = isFase1 ? TA_dobrada : 0;
+        const FC_efetiva = novaAmortizacaoFC;
+        const FR_efetiva = FR_plano_linear;
+        const SE_efetiva = SE_plano_linear;
+        const totalParcela = FC_efetiva + TA_efetiva + FR_efetiva + SE_efetiva;
+
+        saldoDevedor = Math.max(saldoDevedor - totalParcela, 0);
+
+        cronograma.push({
+          mes,
+          amortizacao: Number(FC_efetiva.toFixed(2)),
+          taxaAdm: Number(TA_efetiva.toFixed(2)),
+          fundoReserva: Number(FR_efetiva.toFixed(2)),
+          seguro: Number(SE_efetiva.toFixed(2)),
+          total: Number(totalParcela.toFixed(2)),
+          saldoDevedor: Number(saldoDevedor.toFixed(2)),
+          contemplado: true,
+          adiantamento: 0,
+          quitadaPorLance: false,
+        });
+      }
+    } else {
+      // Linear
+      let valorMensalAtivo = 0;
+      if (abatimento === 'prazo') {
+        valorMensalAtivo = FC_plano + TA_plano_linear + FR_plano_linear + SE_plano_linear + adicionalFuroDiluido;
+        if (sobraLancePrazo > 0) {
+          valorMensalAtivo = Math.max(valorMensalAtivo - (sobraLancePrazo / activeFutureCount), 0);
+        }
+      } else {
+        valorMensalAtivo = activeFutureCount > 0 ? (saldoDevedor / activeFutureCount) : 0;
+      }
+
+      const propFC = FC_plano / parcelaCheiaCota;
+      const propTA = TA_plano_linear / parcelaCheiaCota;
+      const propFR = FR_plano_linear / parcelaCheiaCota;
+      const propSE = SE_plano_linear / parcelaCheiaCota;
+
+      for (let mes = efetivoMesContemplacao + 1; mes <= ultimoMesAtivo; mes++) {
+        const totalParcela = valorMensalAtivo;
+        const FC_efetiva = totalParcela * propFC;
+        const TA_efetiva = totalParcela * propTA;
+        const FR_efetiva = totalParcela * propFR;
+        const SE_efetiva = totalParcela * propSE;
+
+        saldoDevedor = Math.max(saldoDevedor - totalParcela, 0);
+
+        cronograma.push({
+          mes,
+          amortizacao: Number(FC_efetiva.toFixed(2)),
+          taxaAdm: Number(TA_efetiva.toFixed(2)),
+          fundoReserva: Number(FR_efetiva.toFixed(2)),
+          seguro: Number(SE_efetiva.toFixed(2)),
+          total: Number(totalParcela.toFixed(2)),
+          saldoDevedor: Number(saldoDevedor.toFixed(2)),
+          contemplado: true,
+          adiantamento: 0,
+          quitadaPorLance: false,
+        });
+      }
+    }
+  }
+
+  // 9. Meses quitados por redução de prazo (entre ultimoMesAtivo + 1 e prazoAVencer)
+  for (let mes = ultimoMesAtivo + 1; mes <= prazoAVencer; mes++) {
     cronograma.push({
-      mes: fm.mes,
-      amortizacao: Number(FC_efetiva.toFixed(2)),
-      taxaAdm: Number(TA_efetiva.toFixed(2)),
-      fundoReserva: Number(FR_efetiva.toFixed(2)),
-      seguro: Number(SE_efetiva.toFixed(2)),
-      total: Number(totalParcela.toFixed(2)),
-      saldoDevedor: Number(saldoDevedor.toFixed(2)),
+      mes,
+      amortizacao: 0,
+      taxaAdm: 0,
+      fundoReserva: 0,
+      seguro: 0,
+      total: 0,
+      saldoDevedor: 0,
       contemplado: true,
       adiantamento: 0,
-      quitadaPorLance: fatorMultiplicador <= 0.0001,
+      quitadaPorLance: true,
     });
   }
 
-  // 3. Meses finais quitados pelo abatimento em prazo
-  for (let mes = efetivoMesContemplacao + activeFutureCount + 1; mes <= prazo; mes++) {
+  // 10. Meses de furo no final do plano (entre prazoAVencer + 1 e prazo)
+  for (let mes = prazoAVencer + 1; mes <= prazo; mes++) {
     cronograma.push({
       mes,
       amortizacao: 0,
@@ -357,8 +362,8 @@ export function calcularCotaRodobens(input: SimulacaoInput): CotaResult {
     creditoBruto: credito,
     creditoLiquido: Number(creditoLiquido.toFixed(2)),
     prazo,
-    prazoEfetivo: prazo - mesesQuitadosPorPrazo,
-    mesesReduzidos: mesesQuitadosPorPrazo,
+    prazoEfetivo: prazoAVencer - mesesQuitadosPorPrazo,
+    mesesReduzidos: parcelasFuro + mesesQuitadosPorPrazo,
     modalidade,
     parcelaInicial: Number(parcelaInicial.toFixed(2)),
     parcelaFinal: Number(parcelaFinal.toFixed(2)),
