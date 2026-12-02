@@ -15,6 +15,23 @@ export interface PropostaData {
   capaBgUrl?: string;
 
   // Financial fields
+  quantidadeCotas?: number;
+  creditoPorCota?: number;
+  creditoLiquidoPorCota?: number;
+  parcelaInicialPorCota?: number;
+  parcelaAposPrimeira?: number;
+  parcelaAposPrimeiraPorCota?: number;
+  descontoPrimeiraParcela?: number;
+  rateioMeses?: number;
+  parcelaPosRateio?: number;
+  parcelaPosRateioPorCota?: number;
+  parcelaPosContemplacaoInicialPorCota?: number;
+  parcelaPosContemplacaoPorCota?: number;
+  parcelaFinalNormal?: number;
+  parcelaFinalNormalPorCota?: number;
+  prazoAVencer?: number;
+  lanceOfertadoPorCota?: number;
+  totalFinalPorCota?: number;
   creditoBruto?: number;
   lanceEmbutido?: number;
   recursosProprios?: number;
@@ -31,6 +48,7 @@ export interface PropostaData {
   mesContemplacao?: number;
   taxaAdmin?: number;
   taxaAdmReal?: number;
+  seguro?: number;
   temDescontoCampanha?: boolean;
   totalFinal?: number;
   taxaMensal?: number;
@@ -50,7 +68,10 @@ export interface PropostaData {
   parcelasFuro?: number;
   diluirFuro?: boolean;
   valorFuro?: number;
-  tipoContemplacao?: "sorteio" | "lance";
+  modalidadeLabel?: string;
+  lanceFixoPercentual?: number;
+  parcelasLanceFixo?: number;
+  tipoContemplacao?: "sorteio" | "lance" | "lance_fixo";
 }
 
 interface CapaPropostaProps {

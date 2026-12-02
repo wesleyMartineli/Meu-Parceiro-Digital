@@ -21,6 +21,7 @@ export interface SimulacaoInput {
   taxaAdesao?: number;       // Percentual da taxa de adesão (ex: 2) - exclusivo PortoBank
   prazoTaxaAdesao?: number;  // Prazo em meses para pagar a taxa (ex: 1, 3, 5, 12, 24) - exclusivo PortoBank
   baseCalculoLance?: 'integral' | 'reduzida'; // Define se o cálculo de lance considera parcela cheia ou reduzida
+  rateioMeses?: number;       // Quantidade de meses iniciais com redução de 50% (campanha de rateio)
 }
 
 export interface CronogramaParcela {
@@ -43,8 +44,11 @@ export interface CotaResult {
   prazo: number;
   modalidade: string;
   parcelaInicial: number;
+  parcelaAposPrimeira?: number;
   parcelaFinal: number;
   parcelaPosContemplacaoInicial?: number;
+  rateioMeses?: number;
+  parcelaPosRateio?: number;
   parcelaPosAdesao?: number;
   parcelaFinalNormal?: number;
   lanceEmbutidoReais: number;

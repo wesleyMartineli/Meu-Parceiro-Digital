@@ -64,6 +64,7 @@ const simulacaoSchema = z.object({
   prazoMaxGrupo: z.number().int().optional(),
   parcelasFuro: z.number().int().min(0).optional(),
   diluirFuro: z.boolean().optional(),
+  rateioMeses: z.number().int().min(0).optional(),
   taxaAdesao: z.number().min(0).optional(),
   prazoTaxaAdesao: z.number().int().min(1).optional(),
 });
@@ -596,20 +597,24 @@ export default function SimuladorClient({
     }
   };
 
-  const campanhaAtiva = campanhas.find(c => c.id === campanhaId);
-  const campanhaAtiva2 = campanhas.find(c => c.id === campanhaId2);
-  const descontoPerc1 = (campanhaAtiva?.desconto_taxa_adm || 0) / 100;
-  const descontoPerc2 = (campanhaAtiva2?.desconto_taxa_adm || 0) / 100;
+  const campanhaAtiva = campanhas.find(
+    c => c.id === campanhaId && Array.isArray(c.segmentos) && c.segmentos.includes(produto)
+  );
+  const campanhaAtiva2 = campanhas.find(
+    c => c.id === campanhaId2 && Array.isArray(c.segmentos) && c.segmentos.includes(produto)
+  );
+  const descontoPerc1 = (Number(campanhaAtiva?.desconto_taxa_adm) || 0) / 100;
+  const descontoPerc2 = (Number(campanhaAtiva2?.desconto_taxa_adm) || 0) / 100;
   const descontoPerc = Math.min(1, descontoPerc1 + descontoPerc2);
   const taxaAdmReal = Math.max(0, taxaAdm * (1 - descontoPerc));
   const temDescontoCampanha = descontoPerc > 0;
   const reducaoMeiaParcelaQtd = Math.max(
-    campanhaAtiva?.reducao_meia_parcela_qtd || 0,
-    campanhaAtiva2?.reducao_meia_parcela_qtd || 0
+    Number(campanhaAtiva?.reducao_meia_parcela_qtd) || 0,
+    Number(campanhaAtiva2?.reducao_meia_parcela_qtd) || 0
   );
   const descontoPrimeiraParcela = Math.min(
     100, 
-    (campanhaAtiva?.desconto_primeira_parcela || 0) + (campanhaAtiva2?.desconto_primeira_parcela || 0)
+    (Number(campanhaAtiva?.desconto_primeira_parcela) || 0) + (Number(campanhaAtiva2?.desconto_primeira_parcela) || 0)
   );
 
   const getPrazoCotaMinimo = (categoria: string) => {
@@ -627,7 +632,8 @@ export default function SimuladorClient({
   };
 
   // ── Step 4: Lance
-  const [tipoContemplacao, setTipoContemplacao] = useState<"sorteio" | "lance">("lance");
+  const [tipoContemplacao, setTipoContemplacao] = useState<"sorteio" | "lance" | "lance_fixo">("lance");
+  const [lanceFixoPercentual, setLanceFixoPercentual] = useState<30 | 20>(30);
   const [tipoLance, setTipoLance] = useState<"nenhum" | "valor" | "%" | "parcelas">("nenhum");
   const [lanceEmbutido, setLanceEmbutido] = useState(0);
   const [totalOfertado, setTotalOfertado] = useState<number | null>(null);
@@ -669,6 +675,8 @@ export default function SimuladorClient({
     0,
   );
   const valorAdiantamentoPontual = parcelasPontualAntecipar * parcelaBaseLinear;
+  const effectivePrazoSimulacao = isRodobens ? prazo : Math.min(prazo, produtoConfig.prazoMax);
+  const parcelasLanceFixo = Math.ceil((effectivePrazoSimulacao * lanceFixoPercentual) / 100);
   
   const resultadoExibicao = useMemo(() => {
     if (!resultado) return null;
@@ -685,6 +693,8 @@ export default function SimuladorClient({
       creditoBruto,
       creditoLiquido,
       parcelaInicial: resultado.parcelaInicial * factor,
+      parcelaAposPrimeira: resultado.parcelaAposPrimeira !== undefined ? Number((resultado.parcelaAposPrimeira * factor).toFixed(2)) : undefined,
+      parcelaPosRateio: resultado.parcelaPosRateio !== undefined ? Number((resultado.parcelaPosRateio * factor).toFixed(2)) : undefined,
       parcelaFinal: resultado.parcelaFinal * factor,
       parcelaPosContemplacaoInicial: resultado.parcelaPosContemplacaoInicial !== undefined ? Number((resultado.parcelaPosContemplacaoInicial * factor).toFixed(2)) : undefined,
       parcelaFinalNormal: resultado.parcelaFinalNormal !== undefined ? Number((resultado.parcelaFinalNormal * factor).toFixed(2)) : undefined,
@@ -803,10 +813,10 @@ export default function SimuladorClient({
     }
   }, [isRodobens, engineKey, tipoLance]);
 
-  // ── Produto: se for Pontual, não permite Moto nem Serviço
+  // ── Produto: se for Pontual, só permite Automóvel e Caminhão (remove Imóvel, Moto e Serviço)
   useEffect(() => {
     if (modalidade === "pontual") {
-      if (produto === "moto" || produto === "servico") {
+      if (produto !== "auto" && produto !== "pesado") {
         setProduto("auto");
       }
     }
@@ -826,6 +836,22 @@ export default function SimuladorClient({
     }
   }, [semEmbutido]);
 
+  // ── Limpar campanhas incompatíveis ao trocar de produto
+  useEffect(() => {
+    if (campanhaId) {
+      const c1 = campanhas.find(c => c.id === campanhaId);
+      if (!c1 || !Array.isArray(c1.segmentos) || !c1.segmentos.includes(produto)) {
+        setCampanhaId("");
+      }
+    }
+    if (campanhaId2) {
+      const c2 = campanhas.find(c => c.id === campanhaId2);
+      if (!c2 || !Array.isArray(c2.segmentos) || !c2.segmentos.includes(produto)) {
+        setCampanhaId2("");
+      }
+    }
+  }, [produto, campanhas, campanhaId, campanhaId2]);
+
   // ── Cálculo reativo
   useEffect(() => {
     if (!administradoraId) {
@@ -835,19 +861,53 @@ export default function SimuladorClient({
 
     setSavedSimulacaoId(null);
 
+    let calcLanceEmbutido = 0;
+    let calcRecursosProprios = 0;
+    let calcTipoLance: "valor" | "%" | "parcelas" = "%";
+    let calcQtdParcelasLance: number | undefined = undefined;
+
+    if (tipoContemplacao === "lance") {
+      calcLanceEmbutido = (tipoLance === "nenhum" || semEmbutido) ? 0 : lanceEmbutido;
+      calcRecursosProprios = tipoLance === "nenhum" ? 0 : recursosProprios;
+      calcTipoLance = tipoLance === "nenhum" ? "%" : tipoLance;
+      calcQtdParcelasLance = tipoLance === "parcelas" ? quantidadeParcelasLance : undefined;
+    } else if (tipoContemplacao === "lance_fixo") {
+      if (isRodobens) {
+        calcLanceEmbutido = semEmbutido ? 0 : lanceEmbutido;
+        calcRecursosProprios = 0;
+        calcTipoLance = "parcelas";
+        calcQtdParcelasLance = parcelasLanceFixo;
+      } else {
+        const pLinearFixo =
+          (credito / effectivePrazoSimulacao) +
+          ((credito * (taxaAdmReal / 100)) / effectivePrazoSimulacao) +
+          ((credito * (fundoReserva / 100)) / effectivePrazoSimulacao) +
+          ((credito * (seguro / 100)) / effectivePrazoSimulacao);
+        const valorTotalFixo = parcelasLanceFixo * pLinearFixo;
+        const maxEmbPct = credito > 0 ? Math.min(lanceEmbutido, (valorTotalFixo / credito) * 100) : 0;
+        calcLanceEmbutido = semEmbutido ? 0 : maxEmbPct;
+        const embRsFixo = credito * (calcLanceEmbutido / 100);
+        calcRecursosProprios = Math.max(valorTotalFixo - embRsFixo, 0);
+        calcTipoLance = "valor";
+        calcQtdParcelasLance = undefined;
+      }
+    } else {
+      calcQtdParcelasLance = 0;
+    }
+
     const inputData: SimulacaoInput = {
       credito,
-      prazo: isRodobens ? prazo : Math.min(prazo, produtoConfig.prazoMax),
-      modalidade: reducaoMeiaParcelaQtd > 0 ? "reducao_50" : (isRodobens ? modalidade : "linear"),
+      prazo: effectivePrazoSimulacao,
+      modalidade: isRodobens ? modalidade : "linear",
+      rateioMeses: reducaoMeiaParcelaQtd > 0 ? reducaoMeiaParcelaQtd : undefined,
       taxaAdm: taxaAdmReal,
       fundoReserva,
       seguro,
       percentualReducao: !isRodobens && modalidade === "reduzida" ? reducaoCustomizada : undefined,
-      lanceEmbutido: (tipoContemplacao === "sorteio" || tipoLance === "nenhum" || semEmbutido) ? 0 : lanceEmbutido,
-      recursosProprios: (tipoContemplacao === "sorteio" || tipoLance === "nenhum") ? 0 : recursosProprios,
-      tipoLance: (tipoContemplacao === "sorteio" || tipoLance === "nenhum") ? "%" : tipoLance,
-      quantidadeParcelasLance:
-        (tipoContemplacao === "sorteio") ? 0 : (tipoLance === "parcelas" ? quantidadeParcelasLance : undefined),
+      lanceEmbutido: calcLanceEmbutido,
+      recursosProprios: calcRecursosProprios,
+      tipoLance: calcTipoLance,
+      quantidadeParcelasLance: calcQtdParcelasLance,
       abatimento,
       mesContemplacao,
       mesPontual: modalidade === "pontual" ? mesPontual : undefined,
@@ -870,12 +930,16 @@ export default function SimuladorClient({
     try {
       const res = calcularCota(inputData, engineKey);
       
-      // Aplicar desconto na primeira parcela se a campanha definir
+      // Aplicar desconto na primeira parcela se a campanha definir, preservando o valor da 2ª parcela em diante
       if (descontoPrimeiraParcela > 0) {
+        const parcelaPadraoPosPrimeira = res.cronograma && res.cronograma.length > 1
+          ? res.cronograma[1].total
+          : res.parcelaInicial;
+        res.parcelaAposPrimeira = Number(parcelaPadraoPosPrimeira.toFixed(2));
         const fatorDesconto = 1 - (descontoPrimeiraParcela / 100);
-        res.parcelaInicial = res.parcelaInicial * fatorDesconto;
+        res.parcelaInicial = Number((res.parcelaInicial * fatorDesconto).toFixed(2));
         if (res.cronograma && res.cronograma.length > 0) {
-          res.cronograma[0].total = res.cronograma[0].total * fatorDesconto;
+          res.cronograma[0].total = Number((res.cronograma[0].total * fatorDesconto).toFixed(2));
         }
       }
 
@@ -911,6 +975,9 @@ export default function SimuladorClient({
     diluirFuro,
     reducaoCustomizada,
     tipoContemplacao,
+    lanceFixoPercentual,
+    parcelasLanceFixo,
+    effectivePrazoSimulacao,
   ]);
 
   // ── Salvar Simulação Helper
@@ -926,9 +993,11 @@ export default function SimuladorClient({
       seguro,
       lanceEmbutido,
       recursosProprios,
-      tipoLance,
+      tipoLance: tipoContemplacao === "lance_fixo" ? "parcelas" : tipoLance,
       quantidadeParcelasLance:
-        tipoLance === "parcelas" ? quantidadeParcelasLance : undefined,
+        tipoContemplacao === "lance_fixo"
+          ? parcelasLanceFixo
+          : (tipoLance === "parcelas" ? quantidadeParcelasLance : undefined),
       abatimento,
       mesContemplacao,
       mesPontual: modalidade === "pontual" ? mesPontual : undefined,
@@ -936,6 +1005,7 @@ export default function SimuladorClient({
       parcelasFuro: isRodobens ? parcelasFuro : undefined,
       diluirFuro: isRodobens ? diluirFuro : undefined,
       tipoContemplacao,
+      lanceFixoPercentual: tipoContemplacao === "lance_fixo" ? lanceFixoPercentual : undefined,
       taxaAdesao: engineKey === "portobank" ? taxaAdesao : undefined,
       prazoTaxaAdesao: engineKey === "portobank" ? prazoTaxaAdesao : undefined,
       quantidadeCotas,
@@ -1002,6 +1072,8 @@ export default function SimuladorClient({
     diluirFuro,
     quantidadeCotas,
     tipoContemplacao,
+    lanceFixoPercentual,
+    parcelasLanceFixo,
   ]);
 
   const handleSaveSimulacao = useCallback(async () => {
@@ -1058,7 +1130,7 @@ export default function SimuladorClient({
     let ofertaAtualPdf = 0;
     let chancesOfertaPdf = "";
 
-    if (mediaGrupo > 0) {
+    if (tipoContemplacao === 'lance' && mediaGrupo > 0) {
       const margem = 5;
       if (isRodobensPDF) {
         ofertaAtualPdf = (prazo < (prazoMaxGrupo || prazo))
@@ -1073,6 +1145,21 @@ export default function SimuladorClient({
       else chancesOfertaPdf = "Baixa";
     }
 
+    const modalidadeLabelMap: Record<string, string> = {
+      linear: "Linear / Integral (100%)",
+      linear_70: "Linear / Reduzida 70%",
+      reducao_50: "Redução 50% (Parcela Reduzida)",
+      degrau: "Degrau / Integral (100%)",
+      degrau_70: "Degrau / Reduzida 70%",
+      degrau_50: "Degrau / Reduzida 50%",
+      pontual: "Pontual (40%)",
+    };
+    const resolvedModalidadeLabel = isRodobensPDF
+      ? (modalidadeLabelMap[modalidade] || modalidade)
+      : (modalidade === "reduzida"
+        ? `Reduzida (${reducaoCustomizada}%)`
+        : "Integral (100%)");
+
     const finalData = {
       leadNome: leadObj ? leadObj.nome : "Cliente Interessado",
       adminNome: activeAdmin?.nome || "Administradora",
@@ -1084,6 +1171,7 @@ export default function SimuladorClient({
       simulacaoId: simId,
       produto: produto,
       modalidade: modalidade,
+      modalidadeLabel: resolvedModalidadeLabel,
       prazo: prazo,
       prazoEfetivo: resultadoExibicao?.prazoEfetivo,
       mesesReduzidos: resultadoExibicao?.mesesReduzidos,
@@ -1091,10 +1179,29 @@ export default function SimuladorClient({
       parcelasFuro: isRodobensPDF ? parcelasFuro : undefined,
       diluirFuro: isRodobensPDF ? diluirFuro : undefined,
       tipoContemplacao: tipoContemplacao,
+      lanceFixoPercentual: tipoContemplacao === 'lance_fixo' ? lanceFixoPercentual : undefined,
+      parcelasLanceFixo: tipoContemplacao === 'lance_fixo' ? parcelasLanceFixo : undefined,
       valorFuro: isRodobensPDF && parcelasFuro > 0 ? (parcelasFuro * (resultadoExibicao?.parcelaInicial || 0)) : 0,
-      creditoBruto: credito,
+      quantidadeCotas: quantidadeCotas || 1,
+      creditoPorCota: credito,
+      creditoLiquidoPorCota: resultado?.creditoLiquido || credito,
+      parcelaInicialPorCota: resultado?.parcelaInicial || 0,
+      parcelaAposPrimeira: resultadoExibicao?.parcelaAposPrimeira,
+      parcelaAposPrimeiraPorCota: resultado?.parcelaAposPrimeira,
+      descontoPrimeiraParcela: descontoPrimeiraParcela > 0 ? descontoPrimeiraParcela : undefined,
+      rateioMeses: resultado?.rateioMeses,
+      parcelaPosRateio: resultadoExibicao?.parcelaPosRateio,
+      parcelaPosRateioPorCota: resultado?.parcelaPosRateio,
+      parcelaPosContemplacaoInicialPorCota: resultado?.parcelaPosContemplacaoInicial,
+      parcelaPosContemplacaoPorCota: resultado?.parcelaFinal || 0,
+      parcelaFinalNormal: resultadoExibicao?.parcelaFinalNormal,
+      parcelaFinalNormalPorCota: resultado?.parcelaFinalNormal,
+      prazoAVencer: Math.max(prazo - (parcelasFuro || 0), 1),
+      lanceOfertadoPorCota: resultado?.lanceTotalReais || 0,
+      totalFinalPorCota: resultado?.totalPago || 0,
+      creditoBruto: resultadoExibicao?.creditoBruto || (credito * (quantidadeCotas || 1)),
       lanceEmbutido: resultadoExibicao?.lanceEmbutidoReais || 0,
-      creditoLiquido: resultadoExibicao?.creditoLiquido || credito,
+      creditoLiquido: resultadoExibicao?.creditoLiquido || (credito * (quantidadeCotas || 1)),
       recursosProprios: resultadoExibicao?.recursosPropriosReais || 0,
       lanceOfertado: resultadoExibicao?.lanceTotalReais || 0,
       lanceOfertadoPercentual: resultadoExibicao?.percentualLance || 0,
@@ -1108,14 +1215,15 @@ export default function SimuladorClient({
       taxaAdmin: taxaAdm,
       taxaAdmReal: taxaAdmReal,
       temDescontoCampanha: temDescontoCampanha,
+      seguro: seguro,
       fundoReserva: fundoReserva,
       mesContemplacao: mesContemplacao,
       codigo: simId,
       data: new Date().toLocaleDateString("pt-BR"),
-      // Novos dados para Estimativa
-      mediaGrupo: mediaGrupo > 0 ? mediaGrupo : undefined,
-      ofertaAtualParaMedia: ofertaAtualPdf,
-      chancesOferta: chancesOfertaPdf,
+      // Novos dados para Estimativa (omitidos quando Sorteio ou Lance Fixo)
+      mediaGrupo: tipoContemplacao === 'lance' && mediaGrupo > 0 ? mediaGrupo : undefined,
+      ofertaAtualParaMedia: tipoContemplacao === 'lance' ? ofertaAtualPdf : undefined,
+      chancesOferta: tipoContemplacao === 'lance' ? chancesOfertaPdf : undefined,
       isRodobens: isRodobensPDF,
     };
 
@@ -1131,7 +1239,8 @@ export default function SimuladorClient({
     leads, leadId, activeAdmin, empresa, usuario, produto, modalidade,
     prazo, credito, lanceEmbutido, resultadoExibicao, taxaAdm,
     fundoReserva, mesContemplacao, customEmpresaNome, customCorPrimaria, customLogoUrl,
-    engineKey, prazoMaxGrupo, parcelasFuro, diluirFuro, tipoContemplacao
+    engineKey, prazoMaxGrupo, parcelasFuro, diluirFuro, tipoContemplacao,
+    taxaAdmReal, temDescontoCampanha, quantidadeCotas, resultado, descontoPrimeiraParcela, seguro, reducaoCustomizada, lanceFixoPercentual, parcelasLanceFixo
   ]);
 
   const handleGerarProposta = useCallback(async () => {
@@ -1391,7 +1500,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
                   Tipo de Produto
                 </label>
                 <div className="grid grid-cols-3 gap-2">
-                  {PRODUTOS.filter(p => !(modalidade === "pontual" && (p.value === "moto" || p.value === "servico"))).map((p) => (
+                  {PRODUTOS.filter(p => !(modalidade === "pontual" && p.value !== "auto" && p.value !== "pesado")).map((p) => (
                     <button
                       key={p.value}
                       type="button"
@@ -1721,15 +1830,65 @@ const leadObj = leads?.find((l) => l.id === leadId);
                     >
                       Lance
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setTipoContemplacao("lance_fixo")}
+                      className={`flex-1 py-2 text-[11px] font-bold rounded-lg border transition-all ${tipoContemplacao === "lance_fixo" ? "bg-[#00CF7B] text-white border-[#00CF7B]" : "bg-white text-gray-500 border-gray-200 hover:bg-gray-50"}`}
+                    >
+                      Lance Fixo
+                    </button>
                   </div>
                 </div>
 
-                {tipoContemplacao === "lance" && (
+                {(tipoContemplacao === "lance" || tipoContemplacao === "lance_fixo") && (
                   <div className="space-y-4 pt-2 border-t border-[#E0E5CF]">
-                    <SectionHeader
-                      title="Oferta de Lance"
-                      subtitle="Defina o formato e valores do lance"
-                    />
+                    {tipoContemplacao === "lance_fixo" ? (
+                      <>
+                        <SectionHeader
+                          title="Lance Fixo"
+                          subtitle="Escolha 30% ou 20% das parcelas do plano"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setLanceFixoPercentual(30)}
+                            className={`flex-1 py-2.5 px-3 text-center rounded-xl border transition-all ${lanceFixoPercentual === 30 ? "bg-[#00CF7B] text-white border-[#00CF7B] shadow-sm" : "bg-white text-[#002E17] border-gray-200 hover:bg-gray-50"}`}
+                          >
+                            <div className="text-sm font-extrabold">30%</div>
+                            <div className={`text-[10px] font-semibold ${lanceFixoPercentual === 30 ? "text-white/90" : "text-gray-500"}`}>
+                              {Math.ceil((effectivePrazoSimulacao * 30) / 100)} parcelas
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLanceFixoPercentual(20)}
+                            className={`flex-1 py-2.5 px-3 text-center rounded-xl border transition-all ${lanceFixoPercentual === 20 ? "bg-[#00CF7B] text-white border-[#00CF7B] shadow-sm" : "bg-white text-[#002E17] border-gray-200 hover:bg-gray-50"}`}
+                          >
+                            <div className="text-sm font-extrabold">20%</div>
+                            <div className={`text-[10px] font-semibold ${lanceFixoPercentual === 20 ? "text-white/90" : "text-gray-500"}`}>
+                              {Math.ceil((effectivePrazoSimulacao * 20) / 100)} parcelas
+                            </div>
+                          </button>
+                        </div>
+                        <div className="bg-white/70 border border-[#00CF7B]/20 rounded-xl p-3 text-[11px] text-[#002E17] space-y-1">
+                          <div className="flex justify-between font-semibold">
+                            <span>{lanceFixoPercentual}% de {effectivePrazoSimulacao} meses (arred. p/ cima):</span>
+                            <span className="text-[#00CF7B] font-bold">{parcelasLanceFixo} parcelas</span>
+                          </div>
+                          {resultadoExibicao && (
+                            <div className="flex justify-between font-semibold">
+                              <span>Valor total do lance fixo:</span>
+                              <span className="font-bold">{formatCurrency(resultadoExibicao.lanceTotalReais)}</span>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <SectionHeader
+                        title="Oferta de Lance"
+                        subtitle="Defina o formato e valores do lance"
+                      />
+                    )}
 
                 {isRodobens && (modalidade === "degrau_70" || modalidade === "degrau_50" || modalidade === "linear_70" || modalidade === "reducao_50" || modalidade === "reduzida") && (
                   <div className="mb-4">
@@ -1755,8 +1914,8 @@ const leadObj = leads?.find((l) => l.id === leadId);
                   </div>
                 )}
 
-                {/* Tipo de Lance (Oculto na Rodobens) */}
-                {!isRodobens && (
+                {/* Tipo de Lance (Oculto na Rodobens ou Lance Fixo) */}
+                {tipoContemplacao === "lance" && !isRodobens && (
                   <div>
                     <label className="block text-[10px] font-semibold text-[#002E17] font-semibold uppercase tracking-wider mb-2">
                       Formato do Lance
@@ -1795,10 +1954,10 @@ const leadObj = leads?.find((l) => l.id === leadId);
                   </div>
                 )}
 
-                {(tipoLance !== "nenhum" || isRodobens) && (
+                {(tipoContemplacao === "lance_fixo" || tipoLance !== "nenhum" || isRodobens) && (
                   <>
                     {/* Master Input for Percentual Total (Non-Rodobens only) */}
-                {tipoLance === "%" && !isRodobens && (
+                {tipoContemplacao === "lance" && tipoLance === "%" && !isRodobens && (
                   <div className="bg-gray-50/80 rounded-xl p-4 border border-gray-100 space-y-3 mb-4">
                     <PercentageInput
                       label="Percentual Total Ofertado (%)"
@@ -1820,7 +1979,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
                 )}
 
                 {/* Master Input for Valor Total (Non-Rodobens only) */}
-                {tipoLance === "valor" && !isRodobens && (
+                {tipoContemplacao === "lance" && tipoLance === "valor" && !isRodobens && (
                   <div className="bg-gray-50/80 rounded-xl p-4 border border-gray-100 space-y-3 mb-4">
                     <CurrencyInput
                       label="Valor Total Ofertado (R$)"
@@ -1843,7 +2002,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
                 )}
 
                 {/* Master Input for Qtd Parcelas Total (Sua Oferta) */}
-                {(tipoLance === "parcelas" || isRodobens) && (
+                {tipoContemplacao === "lance" && (tipoLance === "parcelas" || isRodobens) && (
                   <div className="space-y-1 mb-4">
                     <div>
                       <label className="block text-[10px] font-semibold text-[#002E17] uppercase tracking-wider mb-1.5">
@@ -1905,6 +2064,10 @@ const leadObj = leads?.find((l) => l.id === leadId);
                           if (val < 0) val = 0;
                           if (val > 30) val = 30;
                           
+                          if (tipoContemplacao === "lance_fixo") {
+                            setLanceEmbutido(val);
+                            return;
+                          }
                           if (tipoLance === "valor") {
                             const currentTotalRs = (credito * lanceEmbutido / 100) + Number(recursosProprios);
                             const embutidoRs = credito * (val / 100);
@@ -1934,7 +2097,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
                       <span className="absolute right-3 text-[#002E17] font-bold text-sm pointer-events-none">%</span>
                     </div>
                   </div>
-                  {!semEmbutido && (tipoLance === "valor" || tipoLance === "parcelas") && lanceEmbutido > 0 && (
+                  {!semEmbutido && (tipoContemplacao === "lance_fixo" || tipoLance === "valor" || tipoLance === "parcelas") && lanceEmbutido > 0 && (
                     <p className="text-[10px] text-[#00CF7B] font-semibold px-1 mt-1">
                       {lanceEmbutido}% Equivale a {tipoLance === "valor" 
                         ? new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(credito * (lanceEmbutido / 100))
@@ -1944,7 +2107,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
                 </div>
 
                 {/* Campos variáveis conforme tipoLance */}
-                {tipoLance === "%" && (
+                {tipoContemplacao === "lance" && tipoLance === "%" && (
                   <PercentageInput
                     label="Recursos Próprios (%)"
                     value={recursosProprios}
@@ -1955,7 +2118,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
                   />
                 )}
 
-                {tipoLance === "valor" && (
+                {tipoContemplacao === "lance" && tipoLance === "valor" && (
                   <CurrencyInput
                     label="Recursos Próprios (R$)"
                     value={recursosProprios}
@@ -1967,7 +2130,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
 
 
                 {/* Input de Validação de Estimativa */}
-                {tipoLance !== "nenhum" && (
+                {tipoContemplacao === "lance" && tipoLance !== "nenhum" && (
                   <div className="mt-6 mb-6 bg-[#00CF7B]/5 border border-[#00CF7B]/20 rounded-xl p-4">
                     <h4 className="text-xs font-bold text-[#00CF7B] mb-3 flex items-center gap-1.5">
                       <span>📊</span> Simulador de Oferta e Estimativa
@@ -2046,7 +2209,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
                 )}
                 
                 {/* Módulo de Conversão de Lance — Rodobens */}
-                {isRodobens && prazo < prazoMaxGrupo && quantidadeParcelasLance > 0 && (
+                {tipoContemplacao === "lance" && isRodobens && prazo < prazoMaxGrupo && quantidadeParcelasLance > 0 && (
                   <div className="mt-2 bg-[#00CF7B]/5 border border-[#00CF7B]/20 rounded-xl p-4 mb-4">
                     <h4 className="text-xs font-bold text-[#00CF7B] mb-3 flex items-center gap-1.5">
                       <span>🔄</span> Conversão de Lance (Cota Reduzida)
@@ -2219,18 +2382,45 @@ const leadObj = leads?.find((l) => l.id === leadId);
                       {/* Lista de Métricas Principais */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3.5">
                         <div className="flex justify-between items-center border-b border-white/5 pb-2">
-                          <span className="text-xs font-semibold opacity-80 text-gray-300">Modelo de Cálculo</span>
-                          <span className="text-base font-extrabold text-[#00CF7B]">
-                            {isRodobens
-                              ? MODALIDADES.find((m) => m.value === modalidade)?.label || "Linear"
-                              : modalidade === "reduzida" ? `Reduzida (${reducaoCustomizada}%)` : "Integral (100%)"}
-                          </span>
+                          <div className="flex flex-col">
+                            <span className="text-xs font-semibold opacity-80 text-gray-300">Modelo de Cálculo</span>
+                            <span className="text-base font-extrabold text-[#00CF7B]">
+                              {isRodobens
+                                ? MODALIDADES.find((m) => m.value === modalidade)?.label || "Linear"
+                                : modalidade === "reduzida" ? `Reduzida (${reducaoCustomizada}%)` : "Integral (100%)"}
+                            </span>
+                          </div>
+                          <div className="flex flex-col text-right">
+                            <span className="text-xs font-semibold opacity-80 text-gray-300">Qtd. de Cotas</span>
+                            <span className="text-base font-extrabold text-white">
+                              {quantidadeCotas} {quantidadeCotas === 1 ? "cota" : "cotas"}
+                            </span>
+                          </div>
                         </div>
                         <div className="flex justify-between items-center border-b border-white/5 pb-2">
-                          <span className="text-xs font-semibold opacity-80 text-gray-300">Total da Operação</span>
-                          <span className="text-base font-extrabold text-white">
-                            {formatPropostaCurrency(resultadoExibicao.creditoBruto)}
-                          </span>
+                          {quantidadeCotas >= 2 ? (
+                            <>
+                              <div className="flex flex-col">
+                                <span className="text-xs font-semibold opacity-80 text-gray-300">Valor por Cota</span>
+                                <span className="text-base font-extrabold text-white">
+                                  {formatPropostaCurrency(credito)}
+                                </span>
+                              </div>
+                              <div className="flex flex-col text-right">
+                                <span className="text-xs font-semibold opacity-80 text-gray-300">Total da Operação</span>
+                                <span className="text-base font-extrabold text-[#00CF7B]">
+                                  {formatPropostaCurrency(resultadoExibicao.creditoBruto)}
+                                </span>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-xs font-semibold opacity-80 text-gray-300">Total da Operação</span>
+                              <span className="text-base font-extrabold text-white">
+                                {formatPropostaCurrency(resultadoExibicao.creditoBruto)}
+                              </span>
+                            </>
+                          )}
                         </div>
                         <div className="flex justify-between items-center border-b border-white/5 pb-2">
                           <div className="flex flex-col">
@@ -2254,7 +2444,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
                           </div>
                         </div>
                         
-                        <div className="flex justify-between items-center border-b border-white/5 pb-2">
+                        <div className="flex justify-between items-start border-b border-white/5 pb-2">
                           <div className="flex flex-col">
                             <span className="text-xs font-semibold opacity-80 text-gray-300">Taxa Adm</span>
                             <span className="text-base font-extrabold text-white">
@@ -2267,6 +2457,20 @@ const leadObj = leads?.find((l) => l.id === leadId);
                                 `${taxaAdm}%`
                               )}
                             </span>
+                            <span className="text-[10px] font-semibold text-gray-300/80">
+                              {temDescontoCampanha ? (
+                                <>
+                                  <span className="line-through opacity-60 mr-1.5">
+                                    {prazo > 0 ? (taxaAdm / prazo).toFixed(2) : "0.00"}%
+                                  </span>
+                                  <span className="text-green-400">
+                                    {prazo > 0 ? (taxaAdmReal / prazo).toFixed(2) : "0.00"}% a.m.
+                                  </span>
+                                </>
+                              ) : (
+                                `${prazo > 0 ? (taxaAdm / prazo).toFixed(2) : "0.00"}% a.m.`
+                              )}
+                            </span>
                           </div>
                           <div className="flex flex-col text-right">
                             <span className="text-xs font-semibold opacity-80 text-gray-300">Seguro Prestamista</span>
@@ -2274,20 +2478,61 @@ const leadObj = leads?.find((l) => l.id === leadId);
                           </div>
                         </div>
 
-                        <div className="flex justify-between items-center border-b border-white/5 pb-2">
+                        <div className="flex justify-between items-start border-b border-white/5 pb-2">
                           <div className="flex flex-col">
                             <span className="text-xs font-semibold opacity-80 text-gray-300">
-                              Parcela Inicial {resultadoExibicao.parcelaPosAdesao ? '(c/ Adesão)' : ''}
+                              {resultadoExibicao.rateioMeses
+                                ? (descontoPrimeiraParcela > 0 ? `1ª Parcela (-${descontoPrimeiraParcela}%)` : `1ª à ${resultadoExibicao.rateioMeses}ª (Rateio 50%)`)
+                                : (descontoPrimeiraParcela > 0
+                                    ? `1ª Parcela (-${descontoPrimeiraParcela}% desc.)`
+                                    : (resultadoExibicao.parcelaFinalNormal !== undefined && Math.max(prazo - (parcelasFuro || 0), 1) > Math.ceil(prazo / 2)
+                                        ? `Parcela Inicial (1ª à ${Math.ceil(prazo / 2)}ª)`
+                                        : `Parcela Inicial ${resultadoExibicao.parcelaPosAdesao ? '(c/ Adesão)' : ''}`))}
                             </span>
                             <span className="text-base font-extrabold text-[#00CF7B]">
                               {formatPropostaCurrency(resultadoExibicao.parcelaInicial)}
                             </span>
+                            {quantidadeCotas >= 2 && resultado && (
+                              <span className="text-[10px] font-semibold text-gray-300/80">
+                                {formatPropostaCurrency(resultado.parcelaInicial)} / cota
+                              </span>
+                            )}
+                            {resultadoExibicao.parcelaAposPrimeira !== undefined && (
+                              <span className="text-[11px] font-semibold text-gray-300 mt-0.5">
+                                {resultadoExibicao.rateioMeses ? `2ª à ${resultadoExibicao.rateioMeses}ª (Rateio):` : 'A partir da 2ª:'}{' '}
+                                {formatPropostaCurrency(resultadoExibicao.parcelaAposPrimeira)}
+                                {quantidadeCotas >= 2 && resultado?.parcelaAposPrimeira !== undefined
+                                  ? ` (${formatPropostaCurrency(resultado.parcelaAposPrimeira)}/cota)`
+                                  : ''}
+                              </span>
+                            )}
+                            {resultadoExibicao.rateioMeses && resultadoExibicao.parcelaPosRateio !== undefined && (
+                              <span className="text-[11px] font-semibold text-gray-300 mt-0.5">
+                                {resultadoExibicao.rateioMeses + 1}ª em diante: ~{formatPropostaCurrency(resultadoExibicao.parcelaPosRateio)}
+                                {quantidadeCotas >= 2 && resultado?.parcelaPosRateio !== undefined
+                                  ? ` (${formatPropostaCurrency(resultado.parcelaPosRateio)}/cota)`
+                                  : ''}
+                              </span>
+                            )}
+                            {resultadoExibicao.parcelaFinalNormal !== undefined && Math.max(prazo - (parcelasFuro || 0), 1) > Math.ceil(prazo / 2) && (
+                              <span className="text-[10px] font-medium text-gray-400 mt-0.5">
+                                Sem contemplar ({Math.ceil(prazo / 2) + 1}ª à {Math.max(prazo - (parcelasFuro || 0), 1)}ª): {formatPropostaCurrency(resultadoExibicao.parcelaFinalNormal)}
+                                {quantidadeCotas >= 2 && resultado?.parcelaFinalNormal !== undefined
+                                  ? ` (${formatPropostaCurrency(resultado.parcelaFinalNormal)}/cota)`
+                                  : ''}
+                              </span>
+                            )}
                           </div>
                           <div className="flex flex-col text-right">
                             <span className="text-xs font-semibold opacity-80 text-gray-300">Total Final Pago</span>
                             <span className="text-base font-extrabold text-[#00CF7B]">
                               {formatPropostaCurrency(resultadoExibicao.totalPago)}
                             </span>
+                            {quantidadeCotas >= 2 && resultado && (
+                              <span className="text-[10px] font-semibold text-gray-300/80">
+                                {formatPropostaCurrency(resultado.totalPago)} / cota
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -2308,13 +2553,13 @@ const leadObj = leads?.find((l) => l.id === leadId);
                       <div className="flex items-center gap-4 my-6">
                         <div className="h-px bg-[#e9ebe4]/10 flex-1"></div>
                         <span className="text-[10px] uppercase font-bold text-[#00CF7B] tracking-widest">
-                          {modalidade === 'pontual' ? 'Adiantamento Programado' : (tipoContemplacao === 'sorteio' ? 'Contemplação por Sorteio' : 'Oferta de Lance')}
+                          {modalidade === 'pontual' ? 'Adiantamento Programado' : (tipoContemplacao === 'sorteio' ? 'Contemplação por Sorteio' : (tipoContemplacao === 'lance_fixo' ? `Lance Fixo ${lanceFixoPercentual}% (${parcelasLanceFixo} parcelas)` : 'Oferta de Lance'))}
                         </span>
                         <div className="h-px bg-[#e9ebe4]/10 flex-1"></div>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3.5">
-                        {modalidade !== 'pontual' && tipoContemplacao === 'lance' && (
+                        {modalidade !== 'pontual' && (tipoContemplacao === 'lance' || tipoContemplacao === 'lance_fixo') && (
                           <div className="flex justify-between items-center border-b border-white/5 pb-2">
                             <span className="text-xs font-semibold opacity-80 text-gray-300">Percentual Lance (Grupo)</span>
                             <span className="text-base font-extrabold text-white">
@@ -2325,27 +2570,48 @@ const leadObj = leads?.find((l) => l.id === leadId);
 
                         <div className="flex justify-between items-center border-b border-white/5 pb-2">
                           <span className="text-xs font-semibold opacity-80 text-gray-300">Crédito Líquido</span>
-                          <span className="text-base font-extrabold text-white">
-                            {formatPropostaCurrency(resultadoExibicao.creditoLiquido)}
-                          </span>
+                          <div className="flex flex-col text-right">
+                            <span className="text-base font-extrabold text-white">
+                              {formatPropostaCurrency(resultadoExibicao.creditoLiquido)}
+                            </span>
+                            {quantidadeCotas >= 2 && resultado && (
+                              <span className="text-[10px] font-semibold text-gray-300/80">
+                                {formatPropostaCurrency(resultado.creditoLiquido)} / cota
+                              </span>
+                            )}
+                          </div>
                         </div>
                         
                         {modalidade !== 'pontual' && (
                           <>
                             <div className="flex justify-between items-center border-b border-white/5 pb-2">
                               <span className="text-xs font-semibold opacity-80 text-gray-300">
-                                {tipoContemplacao === 'sorteio' ? (resultadoExibicao.lanceTotalReais > 0 ? 'Pagamento Exigido no Sorteio (Furo)' : 'Pagamento na Contemplação') : 'Valor Total de Lance'}
+                                {tipoContemplacao === 'sorteio' ? (resultadoExibicao.lanceTotalReais > 0 ? 'Pagamento Exigido no Sorteio (Furo)' : 'Pagamento na Contemplação') : (tipoContemplacao === 'lance_fixo' ? `Lance Fixo (${lanceFixoPercentual}% · ${parcelasLanceFixo}x)` : 'Valor Total de Lance')}
                               </span>
-                              <span className="text-base font-extrabold text-white">
-                                {formatPropostaCurrency(resultadoExibicao.lanceTotalReais)}
-                              </span>
+                              <div className="flex flex-col text-right">
+                                <span className="text-base font-extrabold text-white">
+                                  {formatPropostaCurrency(resultadoExibicao.lanceTotalReais)}
+                                </span>
+                                {quantidadeCotas >= 2 && resultado && resultado.lanceTotalReais > 0 && (
+                                  <span className="text-[10px] font-semibold text-gray-300/80">
+                                    {formatPropostaCurrency(resultado.lanceTotalReais)} / cota
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                            {tipoContemplacao === 'lance' && (
+                            {(tipoContemplacao === 'lance' || tipoContemplacao === 'lance_fixo') && (
                               <div className="flex justify-between items-center border-b border-white/5 pb-2">
                                 <span className="text-xs font-semibold opacity-80 text-gray-300">Embutido (Uso Cota)</span>
-                                <span className="text-base font-extrabold text-white">
-                                  {lanceEmbutido}% ({formatPropostaCurrency(resultadoExibicao.lanceEmbutidoReais)})
-                                </span>
+                                <div className="flex flex-col text-right">
+                                  <span className="text-base font-extrabold text-white">
+                                    {lanceEmbutido}% ({formatPropostaCurrency(resultadoExibicao.lanceEmbutidoReais)})
+                                  </span>
+                                  {quantidadeCotas >= 2 && resultado && resultado.lanceEmbutidoReais > 0 && (
+                                    <span className="text-[10px] font-semibold text-gray-300/80">
+                                      {formatPropostaCurrency(resultado.lanceEmbutidoReais)} / cota
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             )}
                           </>
@@ -2354,17 +2620,31 @@ const leadObj = leads?.find((l) => l.id === leadId);
                         {modalidade === 'pontual' ? (
                           <div className="flex justify-between items-center border-b border-white/5 pb-2 md:col-span-2">
                             <span className="text-xs font-semibold opacity-80 text-gray-300">Adiantamento Pontual (Mês {mesPontual})</span>
-                            <span className="text-base font-extrabold text-white">
-                              {formatPropostaCurrency((resultadoExibicao.adiantamento || 0) * quantidadeCotas)}
-                            </span>
+                            <div className="flex flex-col text-right">
+                              <span className="text-base font-extrabold text-white">
+                                {formatPropostaCurrency((resultadoExibicao.adiantamento || 0) * quantidadeCotas)}
+                              </span>
+                              {quantidadeCotas >= 2 && (resultadoExibicao.adiantamento || 0) > 0 && (
+                                <span className="text-[10px] font-semibold text-gray-300/80">
+                                  {formatPropostaCurrency(resultadoExibicao.adiantamento || 0)} / cota
+                                </span>
+                              )}
+                            </div>
                           </div>
                         ) : (
-                          tipoContemplacao === 'lance' && (
+                          (tipoContemplacao === 'lance' || tipoContemplacao === 'lance_fixo') && (
                             <div className="flex justify-between items-center border-b border-white/5 pb-2">
                               <span className="text-xs font-semibold opacity-80 text-gray-300">Lance Recursos Próprios</span>
-                              <span className="text-base font-extrabold text-white">
-                                {formatPropostaCurrency(resultadoExibicao.recursosPropriosReais)}
-                              </span>
+                              <div className="flex flex-col text-right">
+                                <span className="text-base font-extrabold text-white">
+                                  {formatPropostaCurrency(resultadoExibicao.recursosPropriosReais)}
+                                </span>
+                                {quantidadeCotas >= 2 && resultado && resultado.recursosPropriosReais > 0 && (
+                                  <span className="text-[10px] font-semibold text-gray-300/80">
+                                    {formatPropostaCurrency(resultado.recursosPropriosReais)} / cota
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           )
                         )}
@@ -2376,17 +2656,31 @@ const leadObj = leads?.find((l) => l.id === leadId);
                                 <span className="text-[11px] font-semibold opacity-80 text-gray-300">
                                   Parcela Pós-Contemplação (até {Math.min(Math.ceil(prazo / 2), resultadoExibicao.prazoEfetivo || prazo)})
                                 </span>
-                                <span className="text-[13px] md:text-base font-extrabold text-[#FF9025]">
-                                  {formatPropostaCurrency(resultadoExibicao.parcelaPosContemplacaoInicial)}
-                                </span>
+                                <div className="flex flex-col text-right">
+                                  <span className="text-[13px] md:text-base font-extrabold text-[#FF9025]">
+                                    {formatPropostaCurrency(resultadoExibicao.parcelaPosContemplacaoInicial)}
+                                  </span>
+                                  {quantidadeCotas >= 2 && resultado?.parcelaPosContemplacaoInicial !== undefined && (
+                                    <span className="text-[10px] font-semibold text-gray-300/80">
+                                      {formatPropostaCurrency(resultado.parcelaPosContemplacaoInicial)} / cota
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                               <div className="flex justify-between items-center">
                                 <span className="text-[11px] font-semibold opacity-80 text-gray-300">
                                   Parcela de {Math.ceil(prazo / 2) + 1} até {resultadoExibicao.prazoEfetivo || prazo}
                                 </span>
-                                <span className="text-[13px] md:text-base font-extrabold text-[#FF9025]">
-                                  {formatPropostaCurrency(resultadoExibicao.parcelaFinal)}
-                                </span>
+                                <div className="flex flex-col text-right">
+                                  <span className="text-[13px] md:text-base font-extrabold text-[#FF9025]">
+                                    {formatPropostaCurrency(resultadoExibicao.parcelaFinal)}
+                                  </span>
+                                  {quantidadeCotas >= 2 && resultado && (
+                                    <span className="text-[10px] font-semibold text-gray-300/80">
+                                      {formatPropostaCurrency(resultado.parcelaFinal)} / cota
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                               {abatimento === 'prazo' && resultadoExibicao.mesesReduzidos && resultadoExibicao.mesesReduzidos > 0 && (
                                 <div className="text-[10px] text-[#00CF7B] font-bold text-right pt-0.5">
@@ -2404,9 +2698,16 @@ const leadObj = leads?.find((l) => l.id === leadId);
                                   </span>
                                 )}
                               </div>
-                              <span className="text-base font-extrabold text-[#FF9025]">
-                                {formatPropostaCurrency(resultadoExibicao.parcelaFinal)}
-                              </span>
+                              <div className="flex flex-col text-right">
+                                <span className="text-base font-extrabold text-[#FF9025]">
+                                  {formatPropostaCurrency(resultadoExibicao.parcelaFinal)}
+                                </span>
+                                {quantidadeCotas >= 2 && resultado && (
+                                  <span className="text-[10px] font-semibold text-gray-300/80">
+                                    {formatPropostaCurrency(resultado.parcelaFinal)} / cota
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           )
                         )}
@@ -2454,18 +2755,45 @@ const leadObj = leads?.find((l) => l.id === leadId);
                         {/* Grid 2 colunas fixas */}
                         <div className="grid grid-cols-2 gap-x-8 gap-y-3.5">
                           <div className="flex justify-between items-center border-b border-white/5 pb-2">
-                            <span className="text-xs font-semibold opacity-80 text-gray-300">Modelo de Cálculo</span>
-                            <span className="text-base font-extrabold text-[#00CF7B]">
-                              {isRodobens
-                                ? MODALIDADES.find((m) => m.value === modalidade)?.label || "Linear"
-                                : modalidade === "reduzida" ? `Reduzida (${reducaoCustomizada}%)` : "Integral (100%)"}
-                            </span>
+                            <div className="flex flex-col">
+                              <span className="text-xs font-semibold opacity-80 text-gray-300">Modelo de Cálculo</span>
+                              <span className="text-base font-extrabold text-[#00CF7B]">
+                                {isRodobens
+                                  ? MODALIDADES.find((m) => m.value === modalidade)?.label || "Linear"
+                                  : modalidade === "reduzida" ? `Reduzida (${reducaoCustomizada}%)` : "Integral (100%)"}
+                              </span>
+                            </div>
+                            <div className="flex flex-col text-right">
+                              <span className="text-xs font-semibold opacity-80 text-gray-300">Qtd. de Cotas</span>
+                              <span className="text-base font-extrabold text-white">
+                                {quantidadeCotas} {quantidadeCotas === 1 ? "cota" : "cotas"}
+                              </span>
+                            </div>
                           </div>
                           <div className="flex justify-between items-center border-b border-white/5 pb-2">
-                            <span className="text-xs font-semibold opacity-80 text-gray-300">Total da Operação</span>
-                            <span className="text-base font-extrabold text-white">
-                              {formatPropostaCurrency(resultadoExibicao.creditoBruto)}
-                            </span>
+                            {quantidadeCotas >= 2 ? (
+                              <>
+                                <div className="flex flex-col">
+                                  <span className="text-xs font-semibold opacity-80 text-gray-300">Valor por Cota</span>
+                                  <span className="text-base font-extrabold text-white">
+                                    {formatPropostaCurrency(credito)}
+                                  </span>
+                                </div>
+                                <div className="flex flex-col text-right">
+                                  <span className="text-xs font-semibold opacity-80 text-gray-300">Total da Operação</span>
+                                  <span className="text-base font-extrabold text-[#00CF7B]">
+                                    {formatPropostaCurrency(resultadoExibicao.creditoBruto)}
+                                  </span>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <span className="text-xs font-semibold opacity-80 text-gray-300">Total da Operação</span>
+                                <span className="text-base font-extrabold text-white">
+                                  {formatPropostaCurrency(resultadoExibicao.creditoBruto)}
+                                </span>
+                              </>
+                            )}
                           </div>
                           <div className="flex justify-between items-center border-b border-white/5 pb-2">
                             <div className="flex flex-col">
@@ -2489,7 +2817,7 @@ const leadObj = leads?.find((l) => l.id === leadId);
                             </div>
                           </div>
                           
-                          <div className="flex justify-between items-center border-b border-white/5 pb-2">
+                          <div className="flex justify-between items-start border-b border-white/5 pb-2">
                             <div className="flex flex-col">
                               <span className="text-xs font-semibold opacity-80 text-gray-300">Taxa Adm</span>
                               <span className="text-base font-extrabold text-white">
@@ -2502,6 +2830,20 @@ const leadObj = leads?.find((l) => l.id === leadId);
                                   `${taxaAdm}%`
                                 )}
                               </span>
+                              <span className="text-[10px] font-semibold text-gray-300/80">
+                                {temDescontoCampanha ? (
+                                  <>
+                                    <span className="line-through opacity-60 mr-1.5">
+                                      {prazo > 0 ? (taxaAdm / prazo).toFixed(2) : "0.00"}%
+                                    </span>
+                                    <span className="text-green-400">
+                                      {prazo > 0 ? (taxaAdmReal / prazo).toFixed(2) : "0.00"}% a.m.
+                                    </span>
+                                  </>
+                                ) : (
+                                  `${prazo > 0 ? (taxaAdm / prazo).toFixed(2) : "0.00"}% a.m.`
+                                )}
+                              </span>
                             </div>
                             <div className="flex flex-col text-right">
                               <span className="text-xs font-semibold opacity-80 text-gray-300">Seguro Prestamista</span>
@@ -2509,20 +2851,61 @@ const leadObj = leads?.find((l) => l.id === leadId);
                             </div>
                           </div>
 
-                          <div className="flex justify-between items-center border-b border-white/5 pb-2">
+                          <div className="flex justify-between items-start border-b border-white/5 pb-2">
                             <div className="flex flex-col">
                               <span className="text-xs font-semibold opacity-80 text-gray-300">
-                                Parcela Inicial {resultadoExibicao.parcelaPosAdesao ? '(c/ Adesão)' : ''}
+                                {resultadoExibicao.rateioMeses
+                                  ? (descontoPrimeiraParcela > 0 ? `1ª Parcela (-${descontoPrimeiraParcela}%)` : `1ª à ${resultadoExibicao.rateioMeses}ª (Rateio 50%)`)
+                                  : (descontoPrimeiraParcela > 0
+                                      ? `1ª Parcela (-${descontoPrimeiraParcela}% desc.)`
+                                      : (resultadoExibicao.parcelaFinalNormal !== undefined && Math.max(prazo - (parcelasFuro || 0), 1) > Math.ceil(prazo / 2)
+                                          ? `Parcela Inicial (1ª à ${Math.ceil(prazo / 2)}ª)`
+                                          : `Parcela Inicial ${resultadoExibicao.parcelaPosAdesao ? '(c/ Adesão)' : ''}`))}
                               </span>
                               <span className="text-base font-extrabold text-[#00CF7B]">
                                 {formatPropostaCurrency(resultadoExibicao.parcelaInicial)}
                               </span>
+                              {quantidadeCotas >= 2 && resultado && (
+                                <span className="text-[10px] font-semibold text-gray-300/80">
+                                  {formatPropostaCurrency(resultado.parcelaInicial)} / cota
+                                </span>
+                              )}
+                              {resultadoExibicao.parcelaAposPrimeira !== undefined && (
+                                <span className="text-[11px] font-semibold text-gray-300 mt-0.5">
+                                  {resultadoExibicao.rateioMeses ? `2ª à ${resultadoExibicao.rateioMeses}ª (Rateio):` : 'A partir da 2ª:'}{' '}
+                                  {formatPropostaCurrency(resultadoExibicao.parcelaAposPrimeira)}
+                                  {quantidadeCotas >= 2 && resultado?.parcelaAposPrimeira !== undefined
+                                    ? ` (${formatPropostaCurrency(resultado.parcelaAposPrimeira)}/cota)`
+                                    : ''}
+                                </span>
+                              )}
+                              {resultadoExibicao.rateioMeses && resultadoExibicao.parcelaPosRateio !== undefined && (
+                                <span className="text-[11px] font-semibold text-gray-300 mt-0.5">
+                                  {resultadoExibicao.rateioMeses + 1}ª em diante: ~{formatPropostaCurrency(resultadoExibicao.parcelaPosRateio)}
+                                  {quantidadeCotas >= 2 && resultado?.parcelaPosRateio !== undefined
+                                    ? ` (${formatPropostaCurrency(resultado.parcelaPosRateio)}/cota)`
+                                    : ''}
+                                </span>
+                              )}
+                              {resultadoExibicao.parcelaFinalNormal !== undefined && Math.max(prazo - (parcelasFuro || 0), 1) > Math.ceil(prazo / 2) && (
+                                <span className="text-[10px] font-medium text-gray-400 mt-0.5">
+                                  Sem contemplar ({Math.ceil(prazo / 2) + 1}ª à {Math.max(prazo - (parcelasFuro || 0), 1)}ª): {formatPropostaCurrency(resultadoExibicao.parcelaFinalNormal)}
+                                  {quantidadeCotas >= 2 && resultado?.parcelaFinalNormal !== undefined
+                                    ? ` (${formatPropostaCurrency(resultado.parcelaFinalNormal)}/cota)`
+                                    : ''}
+                                </span>
+                              )}
                             </div>
                             <div className="flex flex-col text-right">
                               <span className="text-xs font-semibold opacity-80 text-gray-300">Total Final Pago</span>
                               <span className="text-base font-extrabold text-[#00CF7B]">
                                 {formatPropostaCurrency(resultadoExibicao.totalPago)}
                               </span>
+                              {quantidadeCotas >= 2 && resultado && (
+                                <span className="text-[10px] font-semibold text-gray-300/80">
+                                  {formatPropostaCurrency(resultado.totalPago)} / cota
+                                </span>
+                              )}
                             </div>
                           </div>
 
@@ -2543,13 +2926,13 @@ const leadObj = leads?.find((l) => l.id === leadId);
                         <div className="flex items-center gap-4 my-6">
                           <div className="h-px bg-[#e9ebe4]/10 flex-1"></div>
                           <span className="text-[10px] uppercase font-bold text-[#00CF7B] tracking-widest">
-                            {modalidade === 'pontual' ? 'Adiantamento Programado' : (tipoContemplacao === 'sorteio' ? 'Contemplação por Sorteio' : 'Oferta de Lance')}
+                            {modalidade === 'pontual' ? 'Adiantamento Programado' : (tipoContemplacao === 'sorteio' ? 'Contemplação por Sorteio' : (tipoContemplacao === 'lance_fixo' ? `Lance Fixo ${lanceFixoPercentual}% (${parcelasLanceFixo} parcelas)` : 'Oferta de Lance'))}
                           </span>
                           <div className="h-px bg-[#e9ebe4]/10 flex-1"></div>
                         </div>
 
                         <div className="grid grid-cols-2 gap-x-8 gap-y-3.5">
-                          {modalidade !== 'pontual' && tipoContemplacao === 'lance' && (
+                          {modalidade !== 'pontual' && (tipoContemplacao === 'lance' || tipoContemplacao === 'lance_fixo') && (
                             <div className="flex justify-between items-center border-b border-white/5 pb-2">
                               <span className="text-xs font-semibold opacity-80 text-gray-300">Percentual Lance (Grupo)</span>
                               <span className="text-base font-extrabold text-white">
@@ -2560,27 +2943,48 @@ const leadObj = leads?.find((l) => l.id === leadId);
 
                           <div className="flex justify-between items-center border-b border-white/5 pb-2">
                             <span className="text-xs font-semibold opacity-80 text-gray-300">Crédito Líquido</span>
-                            <span className="text-base font-extrabold text-white">
-                              {formatPropostaCurrency(resultadoExibicao.creditoLiquido)}
-                            </span>
+                            <div className="flex flex-col text-right">
+                              <span className="text-base font-extrabold text-white">
+                                {formatPropostaCurrency(resultadoExibicao.creditoLiquido)}
+                              </span>
+                              {quantidadeCotas >= 2 && resultado && (
+                                <span className="text-[10px] font-semibold text-gray-300/80">
+                                  {formatPropostaCurrency(resultado.creditoLiquido)} / cota
+                                </span>
+                              )}
+                            </div>
                           </div>
                           
                           {modalidade !== 'pontual' && (
                             <>
                               <div className="flex justify-between items-center border-b border-white/5 pb-2">
                                 <span className="text-xs font-semibold opacity-80 text-gray-300">
-                                  {tipoContemplacao === 'sorteio' ? (resultadoExibicao.lanceTotalReais > 0 ? 'Pagamento Exigido no Sorteio (Furo)' : 'Pagamento na Contemplação') : 'Valor Total de Lance'}
+                                  {tipoContemplacao === 'sorteio' ? (resultadoExibicao.lanceTotalReais > 0 ? 'Pagamento Exigido no Sorteio (Furo)' : 'Pagamento na Contemplação') : (tipoContemplacao === 'lance_fixo' ? `Lance Fixo (${lanceFixoPercentual}% · ${parcelasLanceFixo}x)` : 'Valor Total de Lance')}
                                 </span>
-                                <span className="text-base font-extrabold text-white">
-                                  {formatPropostaCurrency(resultadoExibicao.lanceTotalReais)}
-                                </span>
+                                <div className="flex flex-col text-right">
+                                  <span className="text-base font-extrabold text-white">
+                                    {formatPropostaCurrency(resultadoExibicao.lanceTotalReais)}
+                                  </span>
+                                  {quantidadeCotas >= 2 && resultado && resultado.lanceTotalReais > 0 && (
+                                    <span className="text-[10px] font-semibold text-gray-300/80">
+                                      {formatPropostaCurrency(resultado.lanceTotalReais)} / cota
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                              {tipoContemplacao === 'lance' && (
+                              {(tipoContemplacao === 'lance' || tipoContemplacao === 'lance_fixo') && (
                                 <div className="flex justify-between items-center border-b border-white/5 pb-2">
                                   <span className="text-xs font-semibold opacity-80 text-gray-300">Embutido (Uso Cota)</span>
-                                  <span className="text-base font-extrabold text-white">
-                                    {lanceEmbutido}% ({formatPropostaCurrency(resultadoExibicao.lanceEmbutidoReais)})
-                                  </span>
+                                  <div className="flex flex-col text-right">
+                                    <span className="text-base font-extrabold text-white">
+                                      {lanceEmbutido}% ({formatPropostaCurrency(resultadoExibicao.lanceEmbutidoReais)})
+                                    </span>
+                                    {quantidadeCotas >= 2 && resultado && resultado.lanceEmbutidoReais > 0 && (
+                                      <span className="text-[10px] font-semibold text-gray-300/80">
+                                        {formatPropostaCurrency(resultado.lanceEmbutidoReais)} / cota
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               )}
                             </>
@@ -2589,17 +2993,31 @@ const leadObj = leads?.find((l) => l.id === leadId);
                           {modalidade === 'pontual' ? (
                             <div className="flex justify-between items-center border-b border-white/5 pb-2 col-span-2">
                               <span className="text-xs font-semibold opacity-80 text-gray-300">Adiantamento Pontual (Mês {mesPontual})</span>
-                              <span className="text-base font-extrabold text-white">
-                                {formatPropostaCurrency((resultadoExibicao.adiantamento || 0) * quantidadeCotas)}
-                              </span>
+                              <div className="flex flex-col text-right">
+                                <span className="text-base font-extrabold text-white">
+                                  {formatPropostaCurrency((resultadoExibicao.adiantamento || 0) * quantidadeCotas)}
+                                </span>
+                                {quantidadeCotas >= 2 && (resultadoExibicao.adiantamento || 0) > 0 && (
+                                  <span className="text-[10px] font-semibold text-gray-300/80">
+                                    {formatPropostaCurrency(resultadoExibicao.adiantamento || 0)} / cota
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           ) : (
-                            tipoContemplacao === 'lance' && (
+                            (tipoContemplacao === 'lance' || tipoContemplacao === 'lance_fixo') && (
                               <div className="flex justify-between items-center border-b border-white/5 pb-2">
                                 <span className="text-xs font-semibold opacity-80 text-gray-300">Lance Recursos Próprios</span>
-                                <span className="text-base font-extrabold text-white">
-                                  {formatPropostaCurrency(resultadoExibicao.recursosPropriosReais)}
-                                </span>
+                                <div className="flex flex-col text-right">
+                                  <span className="text-base font-extrabold text-white">
+                                    {formatPropostaCurrency(resultadoExibicao.recursosPropriosReais)}
+                                  </span>
+                                  {quantidadeCotas >= 2 && resultado && resultado.recursosPropriosReais > 0 && (
+                                    <span className="text-[10px] font-semibold text-gray-300/80">
+                                      {formatPropostaCurrency(resultado.recursosPropriosReais)} / cota
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             )
                           )}
@@ -2611,17 +3029,31 @@ const leadObj = leads?.find((l) => l.id === leadId);
                                   <span className="text-[11px] font-semibold opacity-80 text-gray-300">
                                     Parcela Pós-Contemplação (até {Math.min(Math.ceil(prazo / 2), resultadoExibicao.prazoEfetivo || prazo)})
                                   </span>
-                                  <span className="text-base font-extrabold text-[#FF9025]">
-                                    {formatPropostaCurrency(resultadoExibicao.parcelaPosContemplacaoInicial)}
-                                  </span>
+                                  <div className="flex flex-col text-right">
+                                    <span className="text-base font-extrabold text-[#FF9025]">
+                                      {formatPropostaCurrency(resultadoExibicao.parcelaPosContemplacaoInicial)}
+                                    </span>
+                                    {quantidadeCotas >= 2 && resultado?.parcelaPosContemplacaoInicial !== undefined && (
+                                      <span className="text-[10px] font-semibold text-gray-300/80">
+                                        {formatPropostaCurrency(resultado.parcelaPosContemplacaoInicial)} / cota
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                                 <div className="flex justify-between items-center">
                                   <span className="text-[11px] font-semibold opacity-80 text-gray-300">
                                     Parcela de {Math.ceil(prazo / 2) + 1} até {resultadoExibicao.prazoEfetivo || prazo}
                                   </span>
-                                  <span className="text-base font-extrabold text-[#FF9025]">
-                                    {formatPropostaCurrency(resultadoExibicao.parcelaFinal)}
-                                  </span>
+                                  <div className="flex flex-col text-right">
+                                    <span className="text-base font-extrabold text-[#FF9025]">
+                                      {formatPropostaCurrency(resultadoExibicao.parcelaFinal)}
+                                    </span>
+                                    {quantidadeCotas >= 2 && resultado && (
+                                      <span className="text-[10px] font-semibold text-gray-300/80">
+                                        {formatPropostaCurrency(resultado.parcelaFinal)} / cota
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                                 {abatimento === 'prazo' && resultadoExibicao.mesesReduzidos && resultadoExibicao.mesesReduzidos > 0 && (
                                   <div className="text-[10px] text-[#00CF7B] font-bold text-right pt-0.5">
@@ -2639,9 +3071,16 @@ const leadObj = leads?.find((l) => l.id === leadId);
                                     </span>
                                   )}
                                 </div>
-                                <span className="text-base font-extrabold text-[#FF9025]">
-                                  {formatPropostaCurrency(resultadoExibicao.parcelaFinal)}
-                                </span>
+                                <div className="flex flex-col text-right">
+                                  <span className="text-base font-extrabold text-[#FF9025]">
+                                    {formatPropostaCurrency(resultadoExibicao.parcelaFinal)}
+                                  </span>
+                                  {quantidadeCotas >= 2 && resultado && (
+                                    <span className="text-[10px] font-semibold text-gray-300/80">
+                                      {formatPropostaCurrency(resultado.parcelaFinal)} / cota
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             )
                           )}
@@ -2860,6 +3299,17 @@ const leadObj = leads?.find((l) => l.id === leadId);
                         </p>
                       )}
 
+                      {reducaoMeiaParcelaQtd > 0 && resultadoExibicao.parcelaPosRateio !== undefined && (
+                        <p className="text-xs text-[#002E17] font-semibold leading-relaxed font-light mb-2">
+                          <strong className="text-[#00CF7B]">Campanha de Rateio ({reducaoMeiaParcelaQtd} meses):</strong>{" "}
+                          Da 1ª à {reducaoMeiaParcelaQtd}ª parcela o cliente paga 50% (
+                          <strong>{formatCurrency(resultadoExibicao.parcelaAposPrimeira ?? resultadoExibicao.parcelaInicial)}</strong>).
+                          A partir da {reducaoMeiaParcelaQtd + 1}ª parcela, passa para a parcela integral acrescida da recomposição
+                          diluída do que não foi pago nos {reducaoMeiaParcelaQtd} meses (aprox.{" "}
+                          <strong>{formatCurrency(resultadoExibicao.parcelaPosRateio)}</strong>).
+                        </p>
+                      )}
+
                       {modalidade === "linear" && (
                         <p className="text-xs text-[#002E17] font-semibold leading-relaxed font-light">
                           Cálculo linear / integral tradicional. Todas as taxas (fundo comum,
@@ -2919,7 +3369,16 @@ const leadObj = leads?.find((l) => l.id === leadId);
                         </div>
                         <div className="bg-[#002E17]/5 p-4 rounded-xl border border-[#00CF7B]/20 flex flex-col justify-center">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-[#002E17]/70 mb-1">CET Total (Consórcio)</span>
-                          <span className="text-xl font-black text-[#00CF7B]">{(taxaAdm + fundoReserva).toFixed(2)}%</span>
+                          <span className="text-xl font-black text-[#00CF7B]">
+                            {temDescontoCampanha ? (
+                              <>
+                                <span className="line-through opacity-50 mr-2 text-sm text-[#002E17]/50">{(taxaAdm + fundoReserva).toFixed(2)}%</span>
+                                {(taxaAdmReal + fundoReserva).toFixed(2)}%
+                              </>
+                            ) : (
+                              `${(taxaAdm + fundoReserva).toFixed(2)}%`
+                            )}
+                          </span>
                         </div>
                         <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 flex flex-col justify-center">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1">Parcela Estimada (Financ.)</span>

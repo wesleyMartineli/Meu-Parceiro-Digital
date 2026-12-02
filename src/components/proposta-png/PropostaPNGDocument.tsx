@@ -145,7 +145,12 @@ export const PropostaPNGDocument = React.forwardRef<HTMLDivElement, PropostaPDFD
           <div className="grid grid-cols-2 gap-4">
             <div>
               <p className="text-[9px] font-semibold text-[#00441F]/70 uppercase">Taxa Administrativa</p>
-              <p className="text-sm font-bold text-[#00441F]">{data.taxaAdmReal?.toFixed(2) || taxaAdmin}% ({(taxaMensal).toFixed(2)}% a.m.)</p>
+              <p className="text-sm font-bold text-[#00441F]">
+                {data.temDescontoCampanha && (
+                  <span className="line-through opacity-50 mr-1.5 text-xs">{data.taxaAdmin}%</span>
+                )}
+                {data.taxaAdmReal?.toFixed(2) || taxaAdmin}% ({(taxaMensal).toFixed(2)}% a.m.)
+              </p>
             </div>
             <div className="text-right">
               <p className="text-[9px] font-semibold text-[#00441F]/70 uppercase">Prazo do Grupo</p>

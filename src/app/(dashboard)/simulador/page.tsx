@@ -56,13 +56,16 @@ export default async function SimuladorPage() {
     .eq('id', empresaId)
     .single();
 
-  // Buscar campanhas ativas
+  // Buscar campanhas ativas (usando data local de Brasília para evitar corte antecipado após 21h)
+  const hojeLocal = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+  }).format(new Date());
   const { data: campanhas } = await supabase
     .from('campanhas')
     .select('*')
     .eq('status', true)
-    .gte('data_fim', new Date().toISOString().split('T')[0])
-    .lte('data_inicio', new Date().toISOString().split('T')[0]);
+    .gte('data_fim', hojeLocal)
+    .lte('data_inicio', hojeLocal);
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">

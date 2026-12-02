@@ -198,7 +198,7 @@ export default function MultiCotasClient({ leads, administradoras, empresa, usua
           const updated = { ...c, [field]: value };
           // Ajustes automáticos
           if (field === 'modalidade' && value === 'pontual') {
-            updated.mesPontual = produto === 'veiculo' ? 6 : 12;
+            updated.mesPontual = (produto === 'veiculo' || produto === 'pesado') ? 6 : 12;
           }
           return updated;
         }
@@ -298,6 +298,8 @@ export default function MultiCotasClient({ leads, administradoras, empresa, usua
       produto: produto,
       modalidade: "multi_cotas",
       prazo: cotas[0]?.prazo || 0, // Pegando o prazo da primeira cota como base
+      quantidadeCotas: cotas.length,
+      creditoPorCota: cotas.length > 0 && cotas.every(c => c.credito === cotas[0].credito) ? cotas[0].credito : undefined,
       creditoBruto: resultadoConsolidado?.totalCreditoBruto || 0,
       lanceEmbutido: resultadoConsolidado?.totalLanceEmbutido || 0,
       creditoLiquido: resultadoConsolidado?.totalCreditoLiquido || 0,
@@ -309,6 +311,7 @@ export default function MultiCotasClient({ leads, administradoras, empresa, usua
       parcelaFinal: resultadoConsolidado?.totalParcelaFinal || 0,
       totalFinal: resultadoConsolidado?.totalFinalPago || 0,
       taxaAdmin: cotas[0]?.taxaAdm || 0, // Baseado na primeira cota
+      seguro: cotas[0]?.seguro || 0,
       fundoReserva: cotas[0]?.fundoReserva || 0,
       mesContemplacao: cotas[0]?.mesContemplacao || 0,
       codigo: simId,
@@ -415,7 +418,15 @@ export default function MultiCotasClient({ leads, administradoras, empresa, usua
             <label className="block text-xs font-semibold text-[#00441F] font-semibold uppercase tracking-wider">Categoria do Bem</label>
             <select
               value={produto}
-              onChange={(e) => setProduto(e.target.value)}
+              onChange={(e) => {
+                const novoProduto = e.target.value;
+                setProduto(novoProduto);
+                if (novoProduto !== 'veiculo' && novoProduto !== 'pesado') {
+                  setCotas((prev) =>
+                    prev.map((c) => (c.modalidade === 'pontual' ? { ...c, modalidade: 'linear' } : c))
+                  );
+                }
+              }}
               className="block w-full mt-1.5 rounded-lg border border-[#E0E5CF] bg-[#e9ebe4] px-3 py-2 text-sm text-[#00441F] outline-none focus:border-[#00CF7B]"
             >
               <option value="imovel">Imóvel</option>
@@ -582,7 +593,9 @@ export default function MultiCotasClient({ leads, administradoras, empresa, usua
                   <option value="degrau">Degrau</option>
                   <option value="degrau_70">Degrau 70%</option>
                   <option value="degrau_50">Degrau 50%</option>
-                  <option value="pontual">Pontual (40%)</option>
+                  {(produto === 'veiculo' || produto === 'pesado') && (
+                    <option value="pontual">Pontual (40%)</option>
+                  )}
                   {!isRodobens && <option value="reduzida">Reduzida</option>}
                 </select>
               </div>
@@ -609,7 +622,7 @@ export default function MultiCotasClient({ leads, administradoras, empresa, usua
                     onChange={(e) => updateCotaField(activeCota.id, 'mesPontual', Number(e.target.value))}
                     className="block w-full mt-1.5 rounded-lg border border-[#E0E5CF] bg-[#e9ebe4] px-3 py-2 text-sm text-[#00441F] outline-none focus:border-[#00CF7B]"
                   >
-                    {Array.from({ length: 19 }, (_, i) => i + (produto === 'veiculo' ? 6 : 12)).map((m) => (
+                    {Array.from({ length: 19 }, (_, i) => i + ((produto === 'veiculo' || produto === 'pesado') ? 6 : 12)).map((m) => (
                       <option key={m} value={m}>
                         {m}º Mês
                       </option>

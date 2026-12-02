@@ -206,6 +206,44 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
   const cPrimaria = data.corPrimaria || '#00CF7B';
   const cSecundaria = `rgba(${hexToRgb(cPrimaria)}, 0.08)`;
 
+  const qtdCotas = data.quantidadeCotas || 1;
+  const temMultiplasCotas = qtdCotas >= 2;
+  const creditoPorCota = data.creditoPorCota ?? (qtdCotas > 1 ? (data.creditoBruto || 0) / qtdCotas : (data.creditoBruto || 0));
+  const creditoLiquidoPorCota = data.creditoLiquidoPorCota ?? (qtdCotas > 1 ? (data.creditoLiquido || 0) / qtdCotas : (data.creditoLiquido || 0));
+  const parcelaInicialPorCota = data.parcelaInicialPorCota ?? (qtdCotas > 1 ? (data.parcelaInicial || 0) / qtdCotas : (data.parcelaInicial || 0));
+  const temDescontoPrimeira = (data.descontoPrimeiraParcela || 0) > 0 && data.parcelaAposPrimeira !== undefined;
+  const parcelaAposPrimeiraPorCota = data.parcelaAposPrimeiraPorCota ?? (data.parcelaAposPrimeira !== undefined && qtdCotas > 1 ? data.parcelaAposPrimeira / qtdCotas : data.parcelaAposPrimeira);
+  const temRateio = (data.rateioMeses || 0) > 0 && data.parcelaPosRateio !== undefined;
+  const parcelaPosRateioPorCota = data.parcelaPosRateioPorCota ?? (data.parcelaPosRateio !== undefined && qtdCotas > 1 ? data.parcelaPosRateio / qtdCotas : data.parcelaPosRateio);
+  const getModalidadeLabel = (mod?: string) => {
+    switch (mod) {
+      case 'linear': return 'Linear / Integral (100%)';
+      case 'linear_70': return 'Linear / Reduzida 70%';
+      case 'reducao_50': return 'Redução 50% (Parcela Reduzida)';
+      case 'degrau': return 'Degrau / Integral (100%)';
+      case 'degrau_70': return 'Degrau / Reduzida 70%';
+      case 'degrau_50': return 'Degrau / Reduzida 50%';
+      case 'pontual': return 'Pontual (40%)';
+      case 'reduzida': return 'Parcela Reduzida';
+      case 'multi_cotas': return 'Multi-Cotas';
+      default: return mod || 'Integral (100%)';
+    }
+  };
+  const planoContratadoLabel = data.modalidadeLabel || getModalidadeLabel(data.modalidade);
+  const seguroPct = Number(data.seguro || 0);
+  const comSeguro = seguroPct > 0;
+  const isSorteio = data.tipoContemplacao === 'sorteio';
+  const isLanceFixo = data.tipoContemplacao === 'lance_fixo';
+  const lanceFixoPct = data.lanceFixoPercentual || 30;
+  const parcelasLanceFixoPdf = data.parcelasLanceFixo ?? Math.ceil(((data.prazo || 0) * lanceFixoPct) / 100);
+  const meioPrazoPdf = Math.ceil((data.prazo || 0) / 2);
+  const prazoAVencerPdf = data.prazoAVencer || Math.max((data.prazo || 0) - (data.parcelasFuro || 0), 1);
+  const parcelaFinalNormalPorCota = data.parcelaFinalNormalPorCota ?? (data.parcelaFinalNormal !== undefined && qtdCotas > 1 ? data.parcelaFinalNormal / qtdCotas : data.parcelaFinalNormal);
+  const parcelaPosInicialPorCota = data.parcelaPosContemplacaoInicialPorCota ?? (data.parcelaPosContemplacaoInicial && qtdCotas > 1 ? data.parcelaPosContemplacaoInicial / qtdCotas : data.parcelaPosContemplacaoInicial);
+  const parcelaPosFinalPorCota = data.parcelaPosContemplacaoPorCota ?? (qtdCotas > 1 ? ((data.parcelaPosContemplacao || data.parcelaFinal || 0) / qtdCotas) : (data.parcelaPosContemplacao || data.parcelaFinal || 0));
+  const lanceOfertadoPorCota = data.lanceOfertadoPorCota ?? (qtdCotas > 1 ? (data.lanceOfertado || 0) / qtdCotas : (data.lanceOfertado || 0));
+  const totalFinalPorCota = data.totalFinalPorCota ?? (qtdCotas > 1 ? (data.totalFinal || 0) / qtdCotas : (data.totalFinal || 0));
+
   const basePath = typeof window !== 'undefined' ? window.location.origin : '';
   
   const getSegmentName = () => {
@@ -324,9 +362,31 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
               <Text style={{ fontSize: 10, fontWeight: 'bold', marginBottom: 15 }}>PLANEJAMENTO COTA</Text>
               
               <View style={page4Styles.rowValue}>
-                <Text style={page4Styles.label}>Crédito Bruto</Text>
-                <Text style={page4Styles.value}>{formatCurrency(data.creditoBruto)}</Text>
+                <Text style={page4Styles.label}>Plano Contratado</Text>
+                <Text style={{ ...page4Styles.value, color: cPrimaria }}>{planoContratadoLabel}</Text>
               </View>
+
+              <View style={page4Styles.rowValue}>
+                <Text style={page4Styles.label}>Quantidade de Cotas</Text>
+                <Text style={page4Styles.value}>{qtdCotas} {qtdCotas === 1 ? 'cota' : 'cotas'}</Text>
+              </View>
+              {temMultiplasCotas ? (
+                <>
+                  <View style={page4Styles.rowValue}>
+                    <Text style={page4Styles.label}>Valor por Cota</Text>
+                    <Text style={page4Styles.value}>{formatCurrency(creditoPorCota)}</Text>
+                  </View>
+                  <View style={page4Styles.rowValue}>
+                    <Text style={[page4Styles.label, { fontWeight: 'bold', color: '#00441F' }]}>Total da Operação</Text>
+                    <Text style={[page4Styles.value, { color: cPrimaria }]}>{formatCurrency(data.creditoBruto)}</Text>
+                  </View>
+                </>
+              ) : (
+                <View style={page4Styles.rowValue}>
+                  <Text style={page4Styles.label}>Crédito Bruto</Text>
+                  <Text style={page4Styles.value}>{formatCurrency(data.creditoBruto)}</Text>
+                </View>
+              )}
               <View style={page4Styles.rowValue}>
                 <Text style={page4Styles.label}>Lance Embutido</Text>
                 <Text style={page4Styles.value}>{formatCurrency(data.lanceEmbutido)}</Text>
@@ -337,9 +397,15 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
               </View>
               <View style={page4Styles.rowValue}>
                 <Text style={page4Styles.label}>
-                  {data.tipoContemplacao === 'sorteio' ? (data.lanceOfertado && data.lanceOfertado > 0 ? 'Pagamento no Sorteio (Furo)' : 'Lance Ofertado') : 'Lance Ofertado Total'}
+                  {isSorteio ? (data.lanceOfertado && data.lanceOfertado > 0 ? 'Pagamento no Sorteio (Furo)' : 'Lance Ofertado') : (isLanceFixo ? `Lance Fixo ${lanceFixoPct}% (${parcelasLanceFixoPdf}x)` : 'Lance Ofertado Total')}
                 </Text>
                 <Text style={page4Styles.value}>{formatCurrency(data.lanceOfertado)}</Text>
+              </View>
+              <View style={page4Styles.rowValue}>
+                <Text style={page4Styles.label}>Seguro Prestamista</Text>
+                <Text style={[page4Styles.value, { color: comSeguro ? '#15803D' : '#585f6c' }]}>
+                  {comSeguro ? `Com Seguro (${seguroPct}%)` : 'Sem Seguro (0%)'}
+                </Text>
               </View>
               {data.parcelasFuro !== undefined && data.parcelasFuro > 0 ? (
                 <View style={page4Styles.rowValue}>
@@ -411,6 +477,12 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
                       <Text style={[page4Styles.value, { textAlign: 'left' }]}>{data.prazo} meses</Text>
                     </View>
                   </View>
+                  <View style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#e7e8ea', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={page4Styles.label}>Seguro Prestamista</Text>
+                    <Text style={{ fontSize: 9.5, fontWeight: 'bold', color: comSeguro ? '#15803D' : '#585f6c' }}>
+                      {comSeguro ? `Com Seguro Prestamista (${seguroPct}%)` : 'Sem Seguro Prestamista (0%)'}
+                    </Text>
+                  </View>
                 </View>
               </>
             ) : (
@@ -419,11 +491,48 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
                   <View style={{ ...page4Styles.card, width: '48%', paddingVertical: 15 }}>
                     <Text style={{ fontSize: 10, fontWeight: 'bold', color: cPrimaria, marginBottom: 5 }}>CRÉDITO LÍQUIDO</Text>
                     <Text style={{ fontSize: 18, fontWeight: 'bold', color: cPrimaria }}>{formatCurrency(data.creditoLiquido)}</Text>
+                    {temMultiplasCotas && (
+                      <Text style={{ fontSize: 7.5, color: '#585f6c', marginTop: 2 }}>
+                        {formatCurrency(creditoLiquidoPorCota)} por cota
+                      </Text>
+                    )}
                   </View>
 
                   <View style={{ ...page4Styles.card, width: '48%', paddingVertical: 15 }}>
-                    <Text style={{ fontSize: 10, fontWeight: 'bold', marginBottom: 5 }}>PARCELA INICIAL</Text>
+                    <Text style={{ fontSize: 10, fontWeight: 'bold', marginBottom: 5 }}>
+                      {temRateio
+                        ? (temDescontoPrimeira ? `1ª PARCELA (-${data.descontoPrimeiraParcela}%)` : `1ª À ${data.rateioMeses}ª PARCELA (RATEIO 50%)`)
+                        : (temDescontoPrimeira
+                            ? `1ª PARCELA (C/ ${data.descontoPrimeiraParcela}% DESC.)`
+                            : (data.parcelaFinalNormal !== undefined && prazoAVencerPdf > meioPrazoPdf
+                                ? `PARCELA INICIAL (1ª À ${meioPrazoPdf}ª)`
+                                : 'PARCELA INICIAL'))}
+                    </Text>
                     <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#00441F', marginBottom: 2 }}>{formatCurrency(data.parcelaInicial)}</Text>
+                    {temMultiplasCotas && (
+                      <Text style={{ fontSize: 7.5, color: '#00441F', marginBottom: 2 }}>
+                        {formatCurrency(parcelaInicialPorCota)} por cota
+                      </Text>
+                    )}
+                    {temDescontoPrimeira && (
+                      <Text style={{ fontSize: 7.5, color: '#00441F', marginBottom: 2 }}>
+                        {temRateio ? `2ª à ${data.rateioMeses}ª (Rateio 50%): ` : 'A partir da 2ª parcela: '}
+                        <Text style={{ fontWeight: 'bold' }}>{formatCurrency(data.parcelaAposPrimeira)}</Text>
+                        {temMultiplasCotas && parcelaAposPrimeiraPorCota !== undefined ? ` (${formatCurrency(parcelaAposPrimeiraPorCota)}/cota)` : ''}
+                      </Text>
+                    )}
+                    {temRateio && (
+                      <Text style={{ fontSize: 7.5, color: '#00441F', marginBottom: 2 }}>
+                        {(data.rateioMeses || 0) + 1}ª em diante (Pós-Rateio): <Text style={{ fontWeight: 'bold' }}>~{formatCurrency(data.parcelaPosRateio)}</Text>
+                        {temMultiplasCotas && parcelaPosRateioPorCota !== undefined ? ` (${formatCurrency(parcelaPosRateioPorCota)}/cota)` : ''}
+                      </Text>
+                    )}
+                    {data.parcelaFinalNormal !== undefined && prazoAVencerPdf > meioPrazoPdf && (
+                      <Text style={{ fontSize: 7, color: '#6b7280', marginBottom: 2 }}>
+                        Sem contemplar ({meioPrazoPdf + 1}ª à {prazoAVencerPdf}ª): <Text style={{ fontWeight: 'bold', color: '#4b5563' }}>{formatCurrency(data.parcelaFinalNormal)}</Text>
+                        {temMultiplasCotas && parcelaFinalNormalPorCota !== undefined ? ` (${formatCurrency(parcelaFinalNormalPorCota)}/cota)` : ''}
+                      </Text>
+                    )}
                     {data.parcelaPosContemplacaoInicial ? (
                       <View style={{ marginTop: 2 }}>
                         <Text style={{ fontSize: 7, color: '#585f6c' }}>
@@ -469,6 +578,12 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
                       <Text style={[page4Styles.value, { textAlign: 'left' }]}>{data.prazo} meses</Text>
                     </View>
                   </View>
+                  <View style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#e7e8ea', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={page4Styles.label}>Seguro Prestamista</Text>
+                    <Text style={{ fontSize: 9.5, fontWeight: 'bold', color: comSeguro ? '#15803D' : '#585f6c' }}>
+                      {comSeguro ? `Com Seguro Prestamista (${seguroPct}%)` : 'Sem Seguro Prestamista (0%)'}
+                    </Text>
+                  </View>
                 </View>
               </>
             )}
@@ -509,11 +624,13 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
               )}
             </View>
 
-            <View style={[page4Styles.card, { backgroundColor: cSecundaria, borderColor: cPrimaria, marginBottom: 0 }]}>
-              <Text style={[page4Styles.label, { color: cPrimaria }]}>Estimativa de Contemplação</Text>
-              <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#00441F', marginVertical: 10 }}>{data.mesContemplacao}º mês</Text>
-              <Text style={{ fontSize: 8, color: cPrimaria }}>*Sujeito a variações do grupo.</Text>
-            </View>
+            {!isSorteio && (
+              <View style={[page4Styles.card, { backgroundColor: cSecundaria, borderColor: cPrimaria, marginBottom: 0 }]}>
+                <Text style={[page4Styles.label, { color: cPrimaria }]}>Estimativa de Contemplação</Text>
+                <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#00441F', marginVertical: 10 }}>{data.mesContemplacao}º mês</Text>
+                <Text style={{ fontSize: 8, color: cPrimaria }}>*Sujeito a variações do grupo.</Text>
+              </View>
+            )}
           </View>
         </View>
 
@@ -523,9 +640,16 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
             <Text style={page4Styles.totalLabel}>Total Final Pago</Text>
             <Text style={{ fontSize: 7, color: '#d9dadc', marginTop: 5 }}>Valor base para fins de simulação. Consulte o memorial descritivo.</Text>
           </View>
-          <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#ffffff', textAlign: 'right' }}>
-            {formatCurrency(data.totalFinal || ((data.parcelaInicial || 0) * (data.prazo || 0)))}
-          </Text>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#ffffff', textAlign: 'right' }}>
+              {formatCurrency(data.totalFinal || ((data.parcelaInicial || 0) * (data.prazo || 0)))}
+            </Text>
+            {temMultiplasCotas && (
+              <Text style={{ fontSize: 8.5, color: '#d9dadc', textAlign: 'right', marginTop: 2 }}>
+                {formatCurrency(totalFinalPorCota)} por cota
+              </Text>
+            )}
+          </View>
         </View>
       </View>
     </Page>
@@ -538,16 +662,23 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
         </View>
 
         <Text style={styles.sectionTitle}>
-          {data.tipoContemplacao === 'sorteio' ? 'Estratégia de Contemplação' : 'Estratégia de Lance'}
+          {isSorteio ? 'Estratégia de Contemplação' : (isLanceFixo ? `Estratégia de Lance Fixo (${lanceFixoPct}%)` : 'Estratégia de Lance')}
         </Text>
         <Text style={[styles.textBody, { fontSize: 10, textAlign: 'left' }]}>
-          {data.tipoContemplacao === 'sorteio'
+          {isSorteio
             ? 'Uma estrutura de consórcio planejada para aquisição através de contemplações por sorteio nas assembleias, conciliando investimento equilibrado e preservação de capital.'
-            : 'Uma alocação inteligente de recursos visando a aceleração da sua contemplação. Esta proposta foi desenhada para maximizar suas chances no curto prazo, equilibrando fluxo de caixa e competitividade no grupo.'}
+            : (isLanceFixo
+                ? `Estrutura planejada para participação na modalidade de Lance Fixo (${lanceFixoPct}% equivalente a ${parcelasLanceFixoPdf} parcelas do plano), garantindo previsibilidade na oferta sem depender de leilão livre.`
+                : 'Uma alocação inteligente de recursos visando a aceleração da sua contemplação. Esta proposta foi desenhada para maximizar suas chances no curto prazo, equilibrando fluxo de caixa e competitividade no grupo.')}
         </Text>
 
         <View style={{ ...page4Styles.card, backgroundColor: '#f2f4f6', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 15 }}>
-          <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#585f6c' }}>CRÉDITO LÍQUIDO DISPONÍVEL</Text>
+          <View>
+            <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#585f6c' }}>CRÉDITO LÍQUIDO DISPONÍVEL</Text>
+            <Text style={{ fontSize: 8.5, color: '#585f6c', marginTop: 2 }}>
+              {qtdCotas} {qtdCotas === 1 ? 'cota' : 'cotas'}{temMultiplasCotas ? ` · ${formatCurrency(creditoLiquidoPorCota)} por cota` : ''}
+            </Text>
+          </View>
           <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#00441F' }}>{formatCurrency(data.creditoLiquido)}</Text>
         </View>
 
@@ -566,16 +697,23 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
 
           <View style={{ ...page4Styles.card, width: '34%', backgroundColor: cPrimaria, borderColor: cPrimaria }}>
             <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#ffffff', marginBottom: 20 }}>
-              {data.tipoContemplacao === 'sorteio'
+              {isSorteio
                 ? (data.lanceOfertado && data.lanceOfertado > 0 ? 'PAGAMENTO FURO (SORTEIO)' : 'CONTEMPLAÇÃO POR SORTEIO')
-                : 'LANCE TOTAL OFERTADO'}
+                : (isLanceFixo ? `LANCE FIXO ${lanceFixoPct}%` : 'LANCE TOTAL OFERTADO')}
             </Text>
             <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#ffffff' }}>{formatCurrency(data.lanceOfertado)}</Text>
-            <View style={{ backgroundColor: 'rgba(255,255,255,0.2)', padding: 5, borderRadius: 5, marginTop: 10, alignSelf: 'flex-start' }}>
+            {temMultiplasCotas && (data.lanceOfertado || 0) > 0 && (
+              <Text style={{ fontSize: 7.5, color: '#ffffff', opacity: 0.9, marginTop: 2 }}>
+                {formatCurrency(lanceOfertadoPorCota)} por cota
+              </Text>
+            )}
+            <View style={{ backgroundColor: 'rgba(255,255,255,0.2)', padding: 5, borderRadius: 5, marginTop: 8, alignSelf: 'flex-start' }}>
               <Text style={{ fontSize: 10, color: '#ffffff' }}>
-                {data.tipoContemplacao === 'sorteio' && (!data.lanceOfertado || data.lanceOfertado === 0)
+                {isSorteio && (!data.lanceOfertado || data.lanceOfertado === 0)
                   ? 'Contemplação por Sorteio'
-                  : `${data.lanceOfertadoPercentual?.toFixed(2) || '0.00'}% da Carta`}
+                  : (isLanceFixo
+                      ? `${parcelasLanceFixoPdf} parcelas · ${data.lanceOfertadoPercentual?.toFixed(2) || '0.00'}%`
+                      : `${data.lanceOfertadoPercentual?.toFixed(2) || '0.00'}% da Carta`)}
               </Text>
             </View>
           </View>
@@ -588,7 +726,7 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
               <View style={{ ...page4Styles.card, backgroundColor: '#f9fafb', borderColor: '#e5e7eb', marginBottom: 0, padding: 10 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, borderBottomWidth: 1, borderBottomColor: '#e5e7eb', paddingBottom: 4 }}>
                   <Text style={{ fontSize: 9, fontWeight: 'bold', color: '#00441F', textTransform: 'uppercase' }}>
-                    Fluxo de Parcelas Pós-Contemplação (Modalidade Degrau)
+                    Fluxo de Parcelas Pós-Contemplação ({planoContratadoLabel})
                   </Text>
                   <Text style={{ fontSize: 8, color: '#585f6c' }}>
                     Prazo Total: {data.prazoEfetivo && data.prazoEfetivo < (data.prazo || 0) ? `${data.prazoEfetivo} meses (-${(data.prazo || 0) - data.prazoEfetivo}x)` : `${data.prazo} meses`}
@@ -605,6 +743,11 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
                     <Text style={{ fontSize: 15, fontWeight: 'bold', color: '#00441F' }}>
                       {formatCurrency(data.parcelaPosContemplacaoInicial)}
                     </Text>
+                    {temMultiplasCotas && parcelaPosInicialPorCota !== undefined && (
+                      <Text style={{ fontSize: 7, color: '#585f6c', marginTop: 2 }}>
+                        {formatCurrency(parcelaPosInicialPorCota)} por cota
+                      </Text>
+                    )}
                   </View>
 
                   <View style={{ width: '48%', backgroundColor: '#E0E5CF', borderWidth: 1, borderColor: '#c5d0a1', borderRadius: 6, padding: 8 }}>
@@ -617,6 +760,11 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
                     <Text style={{ fontSize: 15, fontWeight: 'bold', color: '#00441F' }}>
                       {formatCurrency(data.parcelaPosContemplacao || data.parcelaFinal)}
                     </Text>
+                    {temMultiplasCotas && (
+                      <Text style={{ fontSize: 7, color: '#00441F', marginTop: 2 }}>
+                        {formatCurrency(parcelaPosFinalPorCota)} por cota
+                      </Text>
+                    )}
                   </View>
                 </View>
               </View>
@@ -624,15 +772,22 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
               <View style={{ ...page4Styles.card, backgroundColor: '#f9fafb', borderColor: '#e5e7eb', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 0, paddingVertical: 10, paddingHorizontal: 12 }}>
                 <View>
                   <Text style={{ fontSize: 9, fontWeight: 'bold', color: '#00441F', textTransform: 'uppercase' }}>
-                    Parcela Pós-Contemplação (Modalidade Linear)
+                    Parcela Pós-Contemplação ({planoContratadoLabel})
                   </Text>
                   <Text style={{ fontSize: 7.5, color: '#585f6c', marginTop: 2 }}>
                     Fluxo constante linear até a quitação final ({data.prazo} meses)
                   </Text>
                 </View>
-                <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#00441F' }}>
-                  {formatCurrency(data.parcelaPosContemplacao || data.parcelaFinal)}
-                </Text>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#00441F' }}>
+                    {formatCurrency(data.parcelaPosContemplacao || data.parcelaFinal)}
+                  </Text>
+                  {temMultiplasCotas && (
+                    <Text style={{ fontSize: 7.5, color: '#585f6c', marginTop: 2 }}>
+                      {formatCurrency(parcelaPosFinalPorCota)} por cota
+                    </Text>
+                  )}
+                </View>
               </View>
             )}
           </View>
@@ -665,61 +820,65 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
           </View>
         ) : null}
 
-        <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#00441F', marginTop: 10, marginBottom: 8 }}>IMPACTO NA CONTEMPLAÇÃO</Text>
-        {(() => {
-          let probabilidade = data.chancesOferta;
-          const percentual = data.lanceOfertadoPercentual || 0;
+        {!isSorteio && !isLanceFixo && (
+          <>
+            <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#00441F', marginTop: 10, marginBottom: 8 }}>IMPACTO NA CONTEMPLAÇÃO</Text>
+            {(() => {
+              let probabilidade = data.chancesOferta;
+              const percentual = data.lanceOfertadoPercentual || 0;
 
-          if (!probabilidade) {
-            // Fallback se não usar a estimativa
-            if (percentual >= 40) probabilidade = 'Alta';
-            else if (percentual >= 25) probabilidade = 'Média';
-            else probabilidade = 'Baixa';
-          }
+              if (!probabilidade) {
+                // Fallback se não usar a estimativa
+                if (percentual >= 40) probabilidade = 'Alta';
+                else if (percentual >= 25) probabilidade = 'Média';
+                else probabilidade = 'Baixa';
+              }
 
-          let probColor = '#ef4444'; // Vermelho
-          let barColors = [probColor, '#e7e8ea', '#e7e8ea'];
+              let probColor = '#ef4444'; // Vermelho
+              let barColors = [probColor, '#e7e8ea', '#e7e8ea'];
 
-          if (probabilidade === 'Alta') {
-            probColor = cPrimaria;
-            barColors = [cPrimaria, cPrimaria, cPrimaria];
-          } else if (probabilidade === 'Média') {
-            probColor = '#f59e0b'; // Amarelo/Laranja
-            barColors = [probColor, probColor, '#e7e8ea'];
-          } else {
-            probabilidade = 'Baixa';
-          }
+              if (probabilidade === 'Alta') {
+                probColor = cPrimaria;
+                barColors = [cPrimaria, cPrimaria, cPrimaria];
+              } else if (probabilidade === 'Média') {
+                probColor = '#f59e0b'; // Amarelo/Laranja
+                barColors = [probColor, probColor, '#e7e8ea'];
+              } else {
+                probabilidade = 'Baixa';
+              }
 
-          return (
-            <View style={page4Styles.card}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <View>
-                  <Text style={{ fontSize: 14, fontWeight: 'bold', color: '#00441F' }}>Probabilidade de Êxito</Text>
-                  {data.mediaGrupo ? (
-                    <Text style={{ fontSize: 10, color: '#585f6c', marginTop: 5 }}>
-                      Baseado na média do grupo de {data.mediaGrupo}{data.isRodobens ? ' parcelas' : '%'} e na sua oferta de {data.ofertaAtualParaMedia}{data.isRodobens ? ' parcelas convertidas' : '%'}
-                    </Text>
-                  ) : (
-                    <Text style={{ fontSize: 10, color: '#585f6c', marginTop: 5 }}>
-                      Baseado no lance de {data.lanceOfertadoPercentual?.toFixed(2) || '0.00'}% ofertado
-                    </Text>
-                  )}
+              return (
+                <View style={page4Styles.card}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <View>
+                      <Text style={{ fontSize: 14, fontWeight: 'bold', color: '#00441F' }}>Probabilidade de Êxito</Text>
+                      {data.mediaGrupo ? (
+                        <Text style={{ fontSize: 10, color: '#585f6c', marginTop: 5 }}>
+                          Baseado na média do grupo de {data.mediaGrupo}{data.isRodobens ? ' parcelas' : '%'} e na sua oferta de {data.ofertaAtualParaMedia}{data.isRodobens ? ' parcelas convertidas' : '%'}
+                        </Text>
+                      ) : (
+                        <Text style={{ fontSize: 10, color: '#585f6c', marginTop: 5 }}>
+                          Baseado no lance de {data.lanceOfertadoPercentual?.toFixed(2) || '0.00'}% ofertado
+                        </Text>
+                      )}
+                    </View>
+                    <Text style={{ fontSize: 16, fontWeight: 'bold', color: probColor }}>{probabilidade}</Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', marginTop: 15, height: 8, borderRadius: 4, overflow: 'hidden' }}>
+                    <View style={{ flex: 1, backgroundColor: barColors[0], marginRight: 2 }} />
+                    <View style={{ flex: 1, backgroundColor: barColors[1], marginRight: 2 }} />
+                    <View style={{ flex: 1, backgroundColor: barColors[2] }} />
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5 }}>
+                    <Text style={{ fontSize: 8, color: probabilidade === 'Baixa' ? probColor : '#99a0af', fontWeight: probabilidade === 'Baixa' ? 'bold' : 'normal' }}>Baixa</Text>
+                    <Text style={{ fontSize: 8, color: probabilidade === 'Média' ? probColor : '#99a0af', fontWeight: probabilidade === 'Média' ? 'bold' : 'normal' }}>Média</Text>
+                    <Text style={{ fontSize: 8, color: probabilidade === 'Alta' ? probColor : '#99a0af', fontWeight: probabilidade === 'Alta' ? 'bold' : 'normal' }}>Alta</Text>
+                  </View>
                 </View>
-                <Text style={{ fontSize: 16, fontWeight: 'bold', color: probColor }}>{probabilidade}</Text>
-              </View>
-              <View style={{ flexDirection: 'row', marginTop: 15, height: 8, borderRadius: 4, overflow: 'hidden' }}>
-                <View style={{ flex: 1, backgroundColor: barColors[0], marginRight: 2 }} />
-                <View style={{ flex: 1, backgroundColor: barColors[1], marginRight: 2 }} />
-                <View style={{ flex: 1, backgroundColor: barColors[2] }} />
-              </View>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5 }}>
-                <Text style={{ fontSize: 8, color: probabilidade === 'Baixa' ? probColor : '#99a0af', fontWeight: probabilidade === 'Baixa' ? 'bold' : 'normal' }}>Baixa</Text>
-                <Text style={{ fontSize: 8, color: probabilidade === 'Média' ? probColor : '#99a0af', fontWeight: probabilidade === 'Média' ? 'bold' : 'normal' }}>Média</Text>
-                <Text style={{ fontSize: 8, color: probabilidade === 'Alta' ? probColor : '#99a0af', fontWeight: probabilidade === 'Alta' ? 'bold' : 'normal' }}>Alta</Text>
-              </View>
-            </View>
-          );
-        })()}
+              );
+            })()}
+          </>
+        )}
       </View>
     </Page>
 
@@ -737,30 +896,52 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
         {/* Bloco Superior: Créditos */}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 }}>
           <View style={{ ...page4Styles.card, width: '48%', backgroundColor: '#00441F' }}>
-            <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#ffffff', marginBottom: 5 }}>CRÉDITO BRUTO</Text>
+            <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#ffffff', marginBottom: 5 }}>
+              {temMultiplasCotas ? `TOTAL DA OPERAÇÃO (${qtdCotas} COTAS)` : `CRÉDITO BRUTO (${qtdCotas} COTA)`}
+            </Text>
             <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#ffffff' }}>{formatCurrency(data.creditoBruto)}</Text>
+            {temMultiplasCotas && (
+              <Text style={{ fontSize: 8, color: '#d9dadc', marginTop: 3 }}>
+                Valor por cota: {formatCurrency(creditoPorCota)}
+              </Text>
+            )}
           </View>
           <View style={{ ...page4Styles.card, width: '48%', backgroundColor: cPrimaria, borderColor: cPrimaria }}>
             <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#ffffff', marginBottom: 5 }}>CRÉDITO LÍQUIDO DISPONÍVEL</Text>
             <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#ffffff' }}>{formatCurrency(data.creditoLiquido)}</Text>
+            {temMultiplasCotas && (
+              <Text style={{ fontSize: 8, color: '#ffffff', opacity: 0.9, marginTop: 3 }}>
+                Por cota: {formatCurrency(creditoLiquidoPorCota)}
+              </Text>
+            )}
           </View>
         </View>
 
         {/* Bloco Central: Lance e Parcelas */}
         <View style={{ ...page4Styles.card, width: '100%', marginBottom: 10, backgroundColor: '#f2f4f6' }}>
-          <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#00441F', marginBottom: 15 }}>ESTRUTURA DA OFERTA E PAGAMENTO</Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 }}>
+            <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#00441F' }}>ESTRUTURA DA OFERTA E PAGAMENTO</Text>
+            <Text style={{ fontSize: 8.5, fontWeight: 'bold', color: cPrimaria }}>Plano: {planoContratadoLabel}</Text>
+          </View>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
             <View style={{ width: '48%' }}>
               <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#585f6c', marginBottom: 5 }}>
-                {data.tipoContemplacao === 'sorteio'
+                {isSorteio
                   ? (data.lanceOfertado && data.lanceOfertado > 0 ? 'PAGAMENTO NO SORTEIO (FURO)' : 'PAGAMENTO NA CONTEMPLAÇÃO')
-                  : 'LANCE TOTAL OFERTADO'}
+                  : (isLanceFixo ? `LANCE FIXO ${lanceFixoPct}% (${parcelasLanceFixoPdf} PARCELAS)` : 'LANCE TOTAL OFERTADO')}
               </Text>
               <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#00441F' }}>{formatCurrency(data.lanceOfertado)}</Text>
+              {temMultiplasCotas && (data.lanceOfertado || 0) > 0 && (
+                <Text style={{ fontSize: 7.5, color: '#585f6c', marginTop: 1 }}>
+                  ({formatCurrency(lanceOfertadoPorCota)} por cota)
+                </Text>
+              )}
               <Text style={{ fontSize: 8, color: '#99a0af', marginTop: 2 }}>
-                {data.tipoContemplacao === 'sorteio' && (!data.lanceOfertado || data.lanceOfertado === 0)
+                {isSorteio && (!data.lanceOfertado || data.lanceOfertado === 0)
                   ? 'Contemplação por Sorteio'
-                  : `${data.lanceOfertadoPercentual?.toFixed(2) || '0.00'}% da Carta`}
+                  : (isLanceFixo
+                      ? `${parcelasLanceFixoPdf} parcelas do plano · ${data.lanceOfertadoPercentual?.toFixed(2) || '0.00'}%`
+                      : `${data.lanceOfertadoPercentual?.toFixed(2) || '0.00'}% da Carta`)}
               </Text>
               
               <View style={{ marginTop: 10, flexDirection: 'row', justifyContent: 'space-between', paddingRight: 15 }}>
@@ -776,8 +957,38 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
             </View>
 
             <View style={{ width: '48%', borderLeftWidth: 1, borderLeftColor: '#d9dadc', paddingLeft: 15 }}>
-              <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#585f6c', marginBottom: 5 }}>PARCELA INICIAL</Text>
+              <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#585f6c', marginBottom: 5 }}>
+                {temRateio
+                  ? (temDescontoPrimeira ? `1ª PARCELA (-${data.descontoPrimeiraParcela}%)` : `1ª À ${data.rateioMeses}ª PARCELA (RATEIO 50%)`)
+                  : (temDescontoPrimeira
+                      ? `1ª PARCELA (-${data.descontoPrimeiraParcela}%)`
+                      : (data.parcelaFinalNormal !== undefined && prazoAVencerPdf > meioPrazoPdf
+                          ? `PARCELA INICIAL (1ª À ${meioPrazoPdf}ª)`
+                          : 'PARCELA INICIAL'))}
+              </Text>
               <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#00441F' }}>{formatCurrency(data.parcelaInicial)}</Text>
+              {temMultiplasCotas && (
+                <Text style={{ fontSize: 7.5, color: '#585f6c', marginTop: 1 }}>
+                  ({formatCurrency(parcelaInicialPorCota)} por cota)
+                </Text>
+              )}
+              {temDescontoPrimeira && (
+                <Text style={{ fontSize: 7.5, color: '#00441F', marginTop: 2 }}>
+                  {temRateio ? `2ª à ${data.rateioMeses}ª (Rateio): ` : 'A partir da 2ª: '}
+                  <Text style={{ fontWeight: 'bold' }}>{formatCurrency(data.parcelaAposPrimeira)}</Text>
+                </Text>
+              )}
+              {temRateio && (
+                <Text style={{ fontSize: 7.5, color: '#00441F', marginTop: 2 }}>
+                  {(data.rateioMeses || 0) + 1}ª em diante (Pós-Rateio): <Text style={{ fontWeight: 'bold' }}>~{formatCurrency(data.parcelaPosRateio)}</Text>
+                </Text>
+              )}
+              {data.parcelaFinalNormal !== undefined && prazoAVencerPdf > meioPrazoPdf && (
+                <Text style={{ fontSize: 7, color: '#6b7280', marginTop: 2 }}>
+                  Sem contemplar ({meioPrazoPdf + 1}ª à {prazoAVencerPdf}ª): <Text style={{ fontWeight: 'bold', color: '#4b5563' }}>{formatCurrency(data.parcelaFinalNormal)}</Text>
+                  {temMultiplasCotas && parcelaFinalNormalPorCota !== undefined ? ` (${formatCurrency(parcelaFinalNormalPorCota)}/cota)` : ''}
+                </Text>
+              )}
               {data.parcelaPosContemplacaoInicial ? (
                 <View style={{ marginTop: 2 }}>
                   <Text style={{ fontSize: 7.5, color: '#585f6c' }}>
@@ -819,59 +1030,84 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
                   )}
                 </View>
               )}
+              <View style={{ marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#e5e7eb', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ fontSize: 8, color: '#585f6c' }}>Seguro Prestamista</Text>
+                <Text style={{ fontSize: 9, fontWeight: 'bold', color: comSeguro ? '#15803D' : '#585f6c' }}>
+                  {comSeguro ? `Com Seguro (${seguroPct}%)` : 'Sem Seguro (0%)'}
+                </Text>
+              </View>
             </View>
           </View>
         </View>
 
         {/* Bloco Inferior: Probabilidade e Resumo */}
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-          <View style={{ width: '58%' }}>
-            {(() => {
-              let probabilidade = data.chancesOferta;
-              const percentual = data.lanceOfertadoPercentual || 0;
-              if (!probabilidade) {
-                if (percentual >= 40) probabilidade = 'Alta';
-                else if (percentual >= 25) probabilidade = 'Média';
-                else probabilidade = 'Baixa';
-              }
-              let probColor = '#ef4444'; 
-              let barColors = [probColor, '#e7e8ea', '#e7e8ea'];
-              if (probabilidade === 'Alta') { probColor = cPrimaria; barColors = [cPrimaria, cPrimaria, cPrimaria]; }
-              else if (probabilidade === 'Média') { probColor = '#f59e0b'; barColors = [probColor, probColor, '#e7e8ea']; }
-              else { probabilidade = 'Baixa'; }
+        {isSorteio ? (
+          <View style={{ ...page4Styles.cardDark, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ fontSize: 10, color: '#d9dadc', textTransform: 'uppercase' }}>Total Final Pago</Text>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#ffffff' }}>{formatCurrency(data.totalFinal || ((data.parcelaInicial || 0) * (data.prazo || 0)))}</Text>
+              {temMultiplasCotas && (
+                <Text style={{ fontSize: 8, color: '#d9dadc', marginTop: 2 }}>
+                  {formatCurrency(totalFinalPorCota)} por cota
+                </Text>
+              )}
+            </View>
+          </View>
+        ) : (
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <View style={{ width: '58%' }}>
+              {(() => {
+                let probabilidade = data.chancesOferta;
+                const percentual = data.lanceOfertadoPercentual || 0;
+                if (!probabilidade) {
+                  if (percentual >= 40) probabilidade = 'Alta';
+                  else if (percentual >= 25) probabilidade = 'Média';
+                  else probabilidade = 'Baixa';
+                }
+                let probColor = '#ef4444'; 
+                let barColors = [probColor, '#e7e8ea', '#e7e8ea'];
+                if (probabilidade === 'Alta') { probColor = cPrimaria; barColors = [cPrimaria, cPrimaria, cPrimaria]; }
+                else if (probabilidade === 'Média') { probColor = '#f59e0b'; barColors = [probColor, probColor, '#e7e8ea']; }
+                else { probabilidade = 'Baixa'; }
 
-              return (
-                <View style={page4Styles.card}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <View>
-                      <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#00441F' }}>Probabilidade de Êxito</Text>
-                      <Text style={{ fontSize: 8, color: '#585f6c', marginTop: 5 }}>
-                        {data.mediaGrupo ? `Baseado na média do grupo e oferta atual.` : `Baseado no lance de ${percentual.toFixed(2)}%`}
-                      </Text>
+                return (
+                  <View style={page4Styles.card}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <View>
+                        <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#00441F' }}>Probabilidade de Êxito</Text>
+                        <Text style={{ fontSize: 8, color: '#585f6c', marginTop: 5 }}>
+                          {data.mediaGrupo ? `Baseado na média do grupo e oferta atual.` : `Baseado no lance de ${percentual.toFixed(2)}%`}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 14, fontWeight: 'bold', color: probColor }}>{probabilidade}</Text>
                     </View>
-                    <Text style={{ fontSize: 14, fontWeight: 'bold', color: probColor }}>{probabilidade}</Text>
+                    <View style={{ flexDirection: 'row', marginTop: 10, height: 6, borderRadius: 3, overflow: 'hidden' }}>
+                      <View style={{ flex: 1, backgroundColor: barColors[0], marginRight: 2 }} />
+                      <View style={{ flex: 1, backgroundColor: barColors[1], marginRight: 2 }} />
+                      <View style={{ flex: 1, backgroundColor: barColors[2] }} />
+                    </View>
                   </View>
-                  <View style={{ flexDirection: 'row', marginTop: 10, height: 6, borderRadius: 3, overflow: 'hidden' }}>
-                    <View style={{ flex: 1, backgroundColor: barColors[0], marginRight: 2 }} />
-                    <View style={{ flex: 1, backgroundColor: barColors[1], marginRight: 2 }} />
-                    <View style={{ flex: 1, backgroundColor: barColors[2] }} />
-                  </View>
-                </View>
-              );
-            })()}
-          </View>
+                );
+              })()}
+            </View>
 
-          <View style={{ width: '38%' }}>
-            <View style={{ ...page4Styles.card, backgroundColor: cSecundaria, borderColor: cPrimaria, marginBottom: 10, padding: 12 }}>
-              <Text style={[page4Styles.label, { color: cPrimaria }]}>Estimativa</Text>
-              <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#00441F', marginVertical: 5 }}>{data.mesContemplacao}º mês</Text>
-            </View>
-            <View style={{ ...page4Styles.cardDark, padding: 12 }}>
-              <Text style={{ fontSize: 8, color: '#d9dadc' }}>Total Final Pago</Text>
-              <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#ffffff', marginTop: 2 }}>{formatCurrency(data.totalFinal || ((data.parcelaInicial || 0) * (data.prazo || 0)))}</Text>
+            <View style={{ width: '38%' }}>
+              <View style={{ ...page4Styles.card, backgroundColor: cSecundaria, borderColor: cPrimaria, marginBottom: 10, padding: 12 }}>
+                <Text style={[page4Styles.label, { color: cPrimaria }]}>Estimativa</Text>
+                <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#00441F', marginVertical: 5 }}>{data.mesContemplacao}º mês</Text>
+              </View>
+              <View style={{ ...page4Styles.cardDark, padding: 12 }}>
+                <Text style={{ fontSize: 8, color: '#d9dadc' }}>Total Final Pago</Text>
+                <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#ffffff', marginTop: 2 }}>{formatCurrency(data.totalFinal || ((data.parcelaInicial || 0) * (data.prazo || 0)))}</Text>
+                {temMultiplasCotas && (
+                  <Text style={{ fontSize: 7.5, color: '#d9dadc', marginTop: 2 }}>
+                    {formatCurrency(totalFinalPorCota)} por cota
+                  </Text>
+                )}
+              </View>
             </View>
           </View>
-        </View>
+        )}
       </View>
     </Page>
 
@@ -888,29 +1124,41 @@ export const PropostaPDFDocument = ({ data }: PropostaPDFDocumentProps) => {
           <Text style={{ ...styles.textBody, textAlign: 'center', paddingHorizontal: 40, marginBottom: 30 }}>Revisamos cuidadosamente seu cenário e estruturamos uma solução de consórcio que alinha previsibilidade financeira com alto poder de alavancagem.</Text>
 
           <View style={{ borderWidth: 1, borderColor: cPrimaria, borderRadius: 8, padding: 20, marginBottom: 30 }}>
-            <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#00441F', marginBottom: 15 }}>Resumo Estratégico</Text>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 15 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 }}>
+              <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#00441F' }}>Resumo Estratégico</Text>
+              <Text style={{ fontSize: 9, fontWeight: 'bold', color: cPrimaria }}>Plano Contratado: {planoContratadoLabel}</Text>
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
               <View>
                 <Text style={{ fontSize: 8, color: '#585f6c', textTransform: 'uppercase' }}>Categoria</Text>
-                <Text style={{ fontSize: 12, fontWeight: 'bold' }}>{data.produto}</Text>
+                <Text style={{ fontSize: 11, fontWeight: 'bold', textTransform: 'capitalize' }}>{data.produto}</Text>
               </View>
               <View>
-                <Text style={{ fontSize: 8, color: '#585f6c', textTransform: 'uppercase' }}>Administradora</Text>
-                <Text style={{ fontSize: 12, fontWeight: 'bold' }}>{data.adminNome}</Text>
+                <Text style={{ fontSize: 8, color: '#585f6c', textTransform: 'uppercase' }}>Qtd. Cotas</Text>
+                <Text style={{ fontSize: 11, fontWeight: 'bold' }}>{qtdCotas} {qtdCotas === 1 ? 'cota' : 'cotas'}</Text>
               </View>
+              {temMultiplasCotas && (
+                <View>
+                  <Text style={{ fontSize: 8, color: '#585f6c', textTransform: 'uppercase' }}>Valor/Cota</Text>
+                  <Text style={{ fontSize: 11, fontWeight: 'bold' }}>{formatCurrency(creditoPorCota)}</Text>
+                </View>
+              )}
               <View>
-                <Text style={{ fontSize: 8, color: '#585f6c', textTransform: 'uppercase' }}>Crédito Líquido</Text>
-                <Text style={{ fontSize: 12, fontWeight: 'bold' }}>{formatCurrency(data.creditoLiquido)}</Text>
+                <Text style={{ fontSize: 8, color: '#585f6c', textTransform: 'uppercase' }}>{temMultiplasCotas ? 'Total Operação' : 'Crédito Líquido'}</Text>
+                <Text style={{ fontSize: 11, fontWeight: 'bold' }}>{formatCurrency(temMultiplasCotas ? data.creditoBruto : data.creditoLiquido)}</Text>
               </View>
               <View>
                 <Text style={{ fontSize: 8, color: cPrimaria, textTransform: 'uppercase' }}>Parcela Inicial</Text>
-                <Text style={{ fontSize: 12, fontWeight: 'bold', color: cPrimaria }}>{formatCurrency(data.parcelaInicial)}</Text>
+                <Text style={{ fontSize: 11, fontWeight: 'bold', color: cPrimaria }}>{formatCurrency(data.parcelaInicial)}</Text>
               </View>
             </View>
             <View style={{ backgroundColor: cSecundaria, padding: 10, borderRadius: 5 }}>
               <Text style={{ fontSize: 9.5, color: cPrimaria, fontWeight: 'bold' }}>
                 Esta estratégia foi desenhada para maximizar suas chances de contemplação mantendo a parcela dentro de uma margem segura de fluxo de caixa.
+                {temRateio ? ` Campanha de Rateio: 1ª à ${data.rateioMeses}ª parcela com 50% (${formatCurrency(temDescontoPrimeira ? data.parcelaAposPrimeira : data.parcelaInicial)}) e a partir da ${(data.rateioMeses || 0) + 1}ª parcela integral + diluição do saldo (${formatCurrency(data.parcelaPosRateio)}).` : ''}
+                {temDescontoPrimeira && !temRateio ? ` Campanha ativa: ${data.descontoPrimeiraParcela}% de desconto na 1ª parcela (${formatCurrency(data.parcelaInicial)}), seguindo em ${formatCurrency(data.parcelaAposPrimeira)} a partir da 2ª parcela.` : ''}
                 {data.parcelasFuro !== undefined && data.parcelasFuro > 0 ? ` Operação estruturada com ${data.parcelasFuro} parcelas de furo (${data.diluirFuro ? 'diluído nas parcelas a vencer' : 'furo na contemplação, lance ou sorteio'}).` : ''}
+                {comSeguro ? ` Contratação com Seguro Prestamista (${seguroPct}%).` : ' Contratação sem Seguro Prestamista.'}
               </Text>
             </View>
           </View>
